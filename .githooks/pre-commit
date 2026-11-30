@@ -41,6 +41,7 @@ ${MATCHED_MODIFIED:-(없음)}
 다음 문서를 확인하고 영향 받은 섹션을 함께 수정해 주세요:
   - AGENTS.md       "이 파일(AGENTS.md) 갱신 트리거" 섹션
   - Architecture.md §13 "자동 갱신 트리거"
+  - 이 훅이 무엇을 막는지·켜는 법: USER_ACTIONS.md §8 "Git pre-commit hook 활성화"
 
 이번 커밋만 우회하려면:
   SKIP_AGENTS_CHECK=1 git commit ...
