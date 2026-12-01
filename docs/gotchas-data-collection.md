@@ -366,6 +366,9 @@ fiscal_year, fiscal_quarter`)가 달라 upsert 가 덮지 못하고 새 행이 �
   - `companies.fiscal_year_end_month` 가 12 로 남아 있으면 키는 맞아도 **가장 최근 사업연도를 못 받는다** — 결산월 칸을 함께 고친다.
   - `collect_dart_domestic` 의 finstate_all 경로는 결산월을 몰라 여전히 12월로 넣는다(`SHORTCUT:` 주석).
   - 기존 행은 수집기 배포 뒤 백업(`scripts/_dart_fix_backup_20261202.json`) → 대상 회사 DART 행 교체로 정리했다.
+  - 🔴 실제 결산일을 쓰자 **DB 제약 `financials_period_semantic_check`(연간 결산월 허용 목록)에 10월 결산 케이디에스가 걸렸다**
+    (23514). `upsert_rows` 는 배치 하나가 실패하면 예외를 올려 수집 전체가 멈춘다 → 마이그레이션 `20261202000001` 로 10 추가.
+    DART 출처에 허용 목록 밖 결산월(지금 1·4·7·11월) 회사가 새로 들어오면 같은 보강이 먼저다(Architecture.md 의 제약 줄).
 - 회귀 = `scripts/lib/test_dart_statement_scope.py` `TestLossLabelSign` · `test_dart_fiscal_year.py` `PeriodKeysTest`·`RequestYearsTest`·`CollectCompanyKeysTest`.
 
 ## OEM 차종 경쟁 분석 수집 함정 (2026-08-13)
