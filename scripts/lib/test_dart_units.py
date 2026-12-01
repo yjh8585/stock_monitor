@@ -177,7 +177,7 @@ class TestReadYearWalksCandidates(unittest.TestCase):
     def test_walks_past_correction_stub_to_original(self):
         # 화승코퍼레이션 FY2021: 1등이 [첨부정정](별도만) · 2등이 원본(연결 포함)
         self._wire(consolidated_for={'ORIG'})
-        parsed, cons = aud._read_year(
+        parsed, cons, _nm = aud._read_year(
             '00166272', 2021,
             [('FIX', '[첨부정정]사업보고서 (2021.12)', False),
              ('ORIG', '사업보고서 (2021.12)', False)],
@@ -189,7 +189,7 @@ class TestReadYearWalksCandidates(unittest.TestCase):
     def test_stops_at_first_when_not_a_correction(self):
         """정정본이 아닌데 연결이 없으면 그 회사는 정말 별도뿐 — HTTP 를 더 쓰지 않는다."""
         self._wire(consolidated_for=set())
-        parsed, cons = aud._read_year(
+        parsed, cons, _nm = aud._read_year(
             '00123456', 2021,
             [('A', '감사보고서 (2021.12)', False), ('B', '감사보고서 (2021.12)', False)],
         )
@@ -199,7 +199,7 @@ class TestReadYearWalksCandidates(unittest.TestCase):
 
     def test_takes_first_candidate_when_none_consolidated(self):
         self._wire(consolidated_for=set())
-        parsed, cons = aud._read_year(
+        parsed, cons, _nm = aud._read_year(
             '00166272', 2021,
             [('FIX', '[첨부정정]사업보고서 (2021.12)', False),
              ('ORIG', '사업보고서 (2021.12)', False)],

@@ -16,6 +16,7 @@
 
 단위: DART 문서의 원(KRW) 단위 → 백만원으로 변환해 저장.
 """
+import calendar
 import contextlib
 import io as _io_mod
 import os
@@ -79,6 +80,7 @@ ACCT_TO_DB: dict[str, str] = {
   '영업이익(손실)': 'operating_income',
   '영업손실': 'operating_income',
   '당기순이익': 'net_income',
+  '당기순손실': 'net_income',
   '당기순이익(손실)': 'net_income',
   '지배기업주주귀속순이익': 'net_income',
   '자산총계': 'total_assets',
@@ -86,6 +88,13 @@ ACCT_TO_DB: dict[str, str] = {
   '자본총계': 'total_equity',
   '재고자산': 'inventory',
 }
+
+# 이름이 「손실」인 줄은 회사마다 적는 법이 둘이다 — (가) 손실을 양수로, 이익을 괄호로
+# (나) 보통 부호대로 손실을 괄호로. 이름이 「손실」이면 당기는 손실이므로 당기 칸이 양수면 (가) →
+# 줄 전체(당기·전기)를 뒤집고, 괄호면 (나) → 그대로 둔다(`_parse_financial_tables`).
+# 2026-12-02 국내기업DB 대조: 부호 그대로 넣어 손실이 이익으로 적재된 행을 원문 산식(매출총이익 − 판관비)으로
+# 12행 확인(케이비와이퍼시스템 FY2023 −78억 → +78억 등). 「영업이익(손실)」은 손실 이름 줄이 아니다.
+LOSS_LABELS = ('영업손실', '당기순손실')
 
 # 키워드 부분 일치로 잘못 잡힐 가능성이 있는 함정 계정명 — 매칭 거부.
 ACCT_REJECT = frozenset({
@@ -692,6 +701,10 @@ def _parse_financial_tables(tables: list) -> dict[str, dict[str, float | None]]:
       else:
         curr, prior = nums[0], nums[1]
 
+      # 손실 이름 줄: 당기 칸이 양수(또는 0)면 «손실을 양수로 적는» 회사 → 당기·전기 모두 뒤집는다(LOSS_LABELS 주석)
+      if any(lab in _clean_acct(cells[0]) for lab in LOSS_LABELS) and curr >= 0:
+        curr, prior = -curr, (-prior if prior is not None else None)
+
       result[db_col] = {
         'current': curr / divider,
         'prior': prior / divider if prior is not None else None,
@@ -745,6 +758,34 @@ def _stated_fiscal_year(report_nm: str) -> int | None:
   if not 1 <= month <= 12:
     return None
   return year
+
+
+def _period_keys(report_nm: str | None, year: int) -> tuple[tuple[int, str], tuple[int, str]]:
+  """보고서 → 당기·전기의 `(fiscal_year, period_end_date)`.
+
+  보고서명 「(YYYY.MM)」의 결산월이 12월이 아니면 AGENTS.md 「비-12월 결산 fiscal_year」 규칙대로
+  결산일이 속한 해 − 1 을 회계연도로, 실제 결산일을 `period_end_date` 로 쓴다(감사보고서 (2024.03) →
+  FY2023 · 2024-03-31). 예전엔 늘 `{year}-12-31` 이라 3월 결산 22곳이 한 해 밀려 있었다(2026-12-02).
+  결산월을 안 밝힌 보고서는 요청 연도의 12월로 둔다.
+  """
+  m = _STATED_FY_RE.search(report_nm or '')
+  month = int(m.group(2)) if m else 12
+  if not m or month == 12 or not 1 <= month <= 12:
+    return (year, f'{year}-12-31'), (year - 1, f'{year - 1}-12-31')
+  end_year = int(m.group(1))
+
+  def end(y: int) -> str:
+    return f'{y}-{month:02d}-{calendar.monthrange(y, month)[1]:02d}'
+
+  return (end_year - 1, end(end_year)), (end_year - 2, end(end_year - 1))
+
+
+def _request_years(years: list[int], fiscal_year_end_month: int | None) -> list[int]:
+  """보고서 표기 연도로 찾을 목록. 12월이 아닌 회사는 표기 연도가 회계연도보다 1 크므로 한 해씩 민다
+  (안 밀면 가장 최근 사업연도 — 예: 2026.03 결산 = FY2025 — 를 영영 못 받는다)."""
+  if fiscal_year_end_month in (None, 12):
+    return list(years)
+  return [y + 1 for y in years]
 
 
 def _infer_fiscal_year_from_rcept(rcept_dt: str) -> int | None:
@@ -1001,8 +1042,10 @@ _MAX_REPORT_CANDIDATES = 3
 
 def _read_year(
   corp_code: str, year: int, candidates: list[tuple[str, str, bool]]
-) -> tuple[dict, str]:
-  """후보 보고서를 순서대로 열어 «연결» 본문을 찾는다. `(parsed, consolidation)`.
+) -> tuple[dict, str, str | None]:
+  """후보 보고서를 순서대로 열어 «연결» 본문을 찾는다. `(parsed, consolidation, 읽은 보고서명)`.
+
+  보고서명은 호출부가 결산월(`_period_keys`)을 읽는 데 쓴다.
 
   🔴 **정정 공시가 별도만 담고 있을 때 원본으로 내려가기 위한 고리다**(2026-09-11 실측).
   화승코퍼레이션 FY2021 의 1등은 `[첨부정정]사업보고서` 였고 그 트리에는 정정한 첨부
@@ -1011,7 +1054,7 @@ def _read_year(
   ⚠️ **정정 공시가 아닌데 연결이 없으면 거기서 멈춘다.** 종속회사가 없어 정말 별도만
   내는 회사(비상장 다수)까지 후보를 훑으면 HTTP 호출만 3배로 늘고 결과는 같다.
   """
-  first: tuple[dict, str] | None = None
+  first: tuple[dict, str, str | None] | None = None
 
   for rcept_no, report_nm, is_cons in candidates[:_MAX_REPORT_CANDIDATES]:
     logger.info(f'{corp_code} {year}년: rcpNo={rcept_no} | {report_nm}')
@@ -1035,16 +1078,16 @@ def _read_year(
 
     # 보고서명에 '연결' 이 있거나(비상장 연결감사보고서) 실제로 연결 본문을 읽었으면 연결이다.
     if is_cons or node_is_cons:
-      return parsed, 'consolidated'
+      return parsed, 'consolidated', report_nm
 
     if first is None:
-      first = (parsed, 'separate')
+      first = (parsed, 'separate', report_nm)
     if '정정' not in report_nm:
       break  # 정정본이 아닌데 연결이 없다 = 이 회사는 정말 별도뿐이다
     logger.info(f'{corp_code} {year}년: 정정 공시에 연결 본문 없음 → 다음 후보 확인')
 
   if first is None:
-    return {}, 'separate'
+    return {}, 'separate', None
   return first
 
 
@@ -1064,17 +1107,19 @@ def _collect_company(
       logger.warning(f'{corp_code} {year}년: 감사보고서·사업보고서 모두 없음')
       continue
 
-    parsed, consolidation = _read_year(corp_code, year, candidates)
+    parsed, consolidation, report_nm = _read_year(corp_code, year, candidates)
     if not parsed:
       continue
+    # 결산월이 12월이 아니면 회계연도·결산일이 보고서 표기 연도와 다르다(_period_keys)
+    (fy, end), (prior_fy, prior_end) = _period_keys(report_nm, year)
 
-    # 당기(year) 행
+    # 당기 행
     row: dict = {
       'company_id': company_id,
       'period_type': 'annual',
-      'fiscal_year': year,
+      'fiscal_year': fy,
       'fiscal_quarter': None,
-      'period_end_date': f'{year}-12-31',
+      'period_end_date': end,
       'currency': 'KRW',
       'consolidation': consolidation,
       'source': SOURCE_DART,
@@ -1083,17 +1128,17 @@ def _collect_company(
     for db_col, vals in parsed.items():
       row[db_col] = round(vals['current'], 4) if vals['current'] is not None else None
     rows.append(row)
-    logger.info(f'{corp_code} {year}년: {len(parsed)}개 항목 수집 ({consolidation}) — {list(parsed.keys())}')
+    logger.info(f'{corp_code} {year}년(FY{fy} · {end}): {len(parsed)}개 항목 수집 ({consolidation}) — {list(parsed.keys())}')
 
-    # 전기(year-1) 행
+    # 전기 행
     prior_vals = {col: v['prior'] for col, v in parsed.items() if v['prior'] is not None}
     if prior_vals:
       prior_row: dict = {
         'company_id': company_id,
         'period_type': 'annual',
-        'fiscal_year': year - 1,
+        'fiscal_year': prior_fy,
         'fiscal_quarter': None,
-        'period_end_date': f'{year - 1}-12-31',
+        'period_end_date': prior_end,
         'currency': 'KRW',
         'consolidation': consolidation,
         'source': SOURCE_DART,
@@ -1102,7 +1147,7 @@ def _collect_company(
       for db_col, val in prior_vals.items():
         prior_row[db_col] = round(val, 4)
       rows.append(prior_row)
-      logger.debug(f'{corp_code} {year - 1}년(전기): {len(prior_vals)}개 항목')
+      logger.debug(f'{corp_code} FY{prior_fy}(전기): {len(prior_vals)}개 항목')
 
   return rows
 
@@ -1356,7 +1401,7 @@ def collectDartAudit() -> None:
   #    아무도 못 봤고, 「연도만 다르고 값이 같은 행」 검사에서야 드러났다.
   companies = [
     r for r in client.table('companies')
-    .select('id,ticker,name_kr,data_source,market,homepage_url,dart_corp_code,status')
+    .select('id,ticker,name_kr,data_source,market,homepage_url,dart_corp_code,status,fiscal_year_end_month')
     .execute().data
     if r.get('data_source') == 'dart'
     and r.get('status') == 'active'
@@ -1434,7 +1479,8 @@ def collectDartAudit() -> None:
     ex = ThreadPoolExecutor(max_workers=1)
     try:
       rows = ex.submit(
-        _collect_company, dart, company_id, corp_code, _target_years()
+        _collect_company, dart, company_id, corp_code,
+        _request_years(_target_years(), company.get('fiscal_year_end_month')),
       ).result(timeout=COMPANY_TIMEOUT)
     except FuturesTimeout:
       logger.warning(f'{name}({corp_code}): 회사 처리 {COMPANY_TIMEOUT}s timeout — 스킵')

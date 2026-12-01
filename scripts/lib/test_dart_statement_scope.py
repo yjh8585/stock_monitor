@@ -114,5 +114,55 @@ class TestStatementScope(unittest.TestCase):
         self.assertAlmostEqual(r['inventory']['current'], 8000.0)  # 본표값, 주석 111,111 아님
 
 
+# 「영업손실」·「당기순손실」 이름 줄 — 회사마다 적는 법이 둘이다(2026-12-02 국내기업DB 대조로 발견).
+# (가) 손실을 양수로, 이익을 괄호로: 케이비와이퍼시스템 꼴(매출총이익 − 판관비 = 당기 손실 · 전기 이익)
+IS_LOSS_LABEL_POSITIVE = """
+<table>
+  <tr><th>과목</th><th>당기</th><th>전기</th></tr>
+  <tr><td>I. 매출액</td><td>100,000,000,000</td><td>90,000,000,000</td></tr>
+  <tr><td>III. 매출총이익</td><td>5,000,000,000</td><td>9,000,000,000</td></tr>
+  <tr><td>IV. 판매비와관리비</td><td>12,839,000,000</td><td>7,000,000,000</td></tr>
+  <tr><td>V. 영업손실</td><td>7,839,000,000</td><td>(2,000,000,000)</td></tr>
+  <tr><td>X. 당기순손실</td><td>6,000,000,000</td><td>(1,500,000,000)</td></tr>
+</table>
+"""
+# (나) 보통 부호대로 손실을 괄호로: 국내기업DB 실물 20240326000588 꼴(당기·전기 모두 손실)
+IS_LOSS_LABEL_PAREN = """
+<table>
+  <tr><th>과목</th><th>당기</th><th>전기</th></tr>
+  <tr><td>Ⅰ.매출액</td><td>901,374,432,892</td><td>832,378,990,928</td></tr>
+  <tr><td>Ⅴ.영업손실</td><td>(36,047,104,575)</td><td>(13,887,847,413)</td></tr>
+  <tr><td>Ⅹ.당기순손실</td><td>(41,848,328,964)</td><td>(9,679,480,886)</td></tr>
+</table>
+"""
+
+
+class TestLossLabelSign(unittest.TestCase):
+    """이름이 「손실」이면 당기는 손실이다 — 당기 칸이 양수면 줄 전체를 뒤집고, 괄호면 그대로."""
+
+    def test_loss_written_positive_is_flipped(self):
+        r = aud._parse_financial_tables(tables(IS_LOSS_LABEL_POSITIVE))
+        self.assertAlmostEqual(r['operating_income']['current'], -7839.0)
+        self.assertAlmostEqual(r['operating_income']['prior'], 2000.0)  # 괄호 = 이익
+
+    def test_loss_written_in_parens_keeps_sign(self):
+        r = aud._parse_financial_tables(tables(IS_LOSS_LABEL_PAREN))
+        self.assertAlmostEqual(r['operating_income']['current'], -36047.104575)
+        self.assertAlmostEqual(r['operating_income']['prior'], -13887.847413)
+
+    def test_net_loss_label_is_read(self):
+        """「당기순손실」 줄도 순이익 칸으로 읽는다(예전엔 사전에 없어 순이익이 비었다)."""
+        r = aud._parse_financial_tables(tables(IS_LOSS_LABEL_POSITIVE))
+        self.assertAlmostEqual(r['net_income']['current'], -6000.0)
+        self.assertAlmostEqual(r['net_income']['prior'], 1500.0)
+        r = aud._parse_financial_tables(tables(IS_LOSS_LABEL_PAREN))
+        self.assertAlmostEqual(r['net_income']['current'], -41848.328964)
+
+    def test_profit_loss_label_keeps_sign(self):
+        """「영업이익(손실)」은 보통 부호 그대로(손실 이름 줄이 아니다)."""
+        r = aud._parse_financial_tables(tables(IS_NO_COGS_PLUS_NOTE.replace('V. 영업이익', 'V. 영업이익(손실)')))
+        self.assertAlmostEqual(r['operating_income']['current'], 5000.0)
+
+
 if __name__ == '__main__':
     unittest.main()

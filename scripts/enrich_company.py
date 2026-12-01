@@ -291,6 +291,7 @@ def _collect_dart_audit_single(w, c: dict) -> list[dict]:
       _dedup_rows,
       _get_dart,
       _identity_verdict_for_code,
+      _request_years,
       _resolve_corp_code,
       _target_years,
     )
@@ -330,7 +331,9 @@ def _collect_dart_audit_single(w, c: dict) -> list[dict]:
     #    빠뜨리면 upsert 가 PGRST204("Could not find the '_report_fiscal_year' column")
     #    로 죽고, **재무 단계에서 죽으니 뒤따르는 메타 보강이 통째로 안 돈다.**
     #    2026-08-25 실측: 이 누락 탓에 DART 대상 회사의 재무·설명이 한 번도 안 들어갔다.
-    return _dedup_rows(_collect_company(odr, c['id'], str(corp_code), years=_target_years()))
+    # 12월이 아닌 결산은 보고서 표기 연도가 회계연도보다 1 크다 → 한 해 당겨 찾는다(`_request_years`)
+    years = _request_years(_target_years(), c.get('fiscal_year_end_month'))
+    return _dedup_rows(_collect_company(odr, c['id'], str(corp_code), years=years))
   except Exception as e:
     logger.error(f'  DART 실패: {e}')
     return []

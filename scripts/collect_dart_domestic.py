@@ -41,6 +41,7 @@ from collect_dart_audit import (
   _identity_verdict_for_code,
   _match_acct,
   _parse_financial_tables,
+  _period_keys,
   _target_years,
 )
 
@@ -174,15 +175,18 @@ def _try_finstate_all(odr, corp_code: str, year: int, fs_div: str) -> dict[str, 
   return result
 
 
-def _collect_year(odr, corp_code: str, year: int) -> tuple[dict[str, dict[str, float | None]], str]:
+def _collect_year(
+  odr, corp_code: str, year: int
+) -> tuple[dict[str, dict[str, float | None]], str, str | None]:
   """1회계연도 재무 수집. 우선순위: 결산감사 HTML(CFS) > finstate_all(CFS) > finstate_all(OFS).
-  반환: (parsed dict, source 라벨). 데이터 없으면 ({}, '')."""
+  반환: (parsed dict, source 라벨, 감사보고서명). 감사보고서명은 결산월(`_period_keys`)을 읽는 데 쓰고,
+  finstate_all 경로는 None. 데이터 없으면 ({}, '', None)."""
   try:
     # _get_audit_rcpt는 (rcept_no, report_nm, is_consolidated) 튜플을 반환한다.
     # 과거 이 튜플을 통째로 _get_main_doc_url(rcpt_no:str)에 넘겨 sub_docs가
     # 'tuple' object has no attribute 'isdecimal'로 죽으면서 결산감사 HTML 경로가
     # 항상 실패했다(비상장 재수집 불가 원인). rcept_no만 넘긴다.
-    rcpt_no, _report_nm, _is_consolidated = _get_audit_rcpt(odr, corp_code, year)
+    rcpt_no, report_nm, _is_consolidated = _get_audit_rcpt(odr, corp_code, year)
     if rcpt_no:
       # 🔴 `_get_main_doc_url` 은 **(url, 연결여부) 튜플**이다(2026-09-11 변경).
       #    튜플을 통째로 넘기면 `_fetch_tables` 가 예외를 내고, 그 예외가 아래
@@ -193,19 +197,21 @@ def _collect_year(odr, corp_code: str, year: int) -> tuple[dict[str, dict[str, f
         tables = _fetch_tables(url)
         parsed = _parse_financial_tables(tables) if tables else {}
         if parsed:
-          return parsed, 'AUDIT_HTML'
+          return parsed, 'AUDIT_HTML', report_nm
   except Exception as e:
     logger.debug(f'audit_rcpt/main_doc 실패 {corp_code} {year}: {e}')
 
+  # SHORTCUT: finstate_all 응답엔 결산월이 없어 12월 결산으로 적재한다(12월이 아닌 회사는 연도·결산일이 틀릴 수 있다)
+  #   → 업그레이드 경로: companies.fiscal_year_end_month 를 받아 `_period_keys` 에 넘긴다(DART bsns_year 의미 확인 먼저)
   parsed = _try_finstate_all(odr, corp_code, year, fs_div='CFS')
   if parsed:
-    return parsed, 'FINSTATE_CFS'
+    return parsed, 'FINSTATE_CFS', None
 
   parsed = _try_finstate_all(odr, corp_code, year, fs_div='OFS')
   if parsed:
-    return parsed, 'FINSTATE_OFS'
+    return parsed, 'FINSTATE_OFS', None
 
-  return {}, ''
+  return {}, '', None
 
 
 # financials 행의 메타 키 개수(company_id·period_type·fiscal_year·fiscal_quarter·
@@ -213,15 +219,18 @@ def _collect_year(odr, corp_code: str, year: int) -> tuple[dict[str, dict[str, f
 _META_KEY_COUNT = 7
 
 
-def _build_rows(company_id: str, year: int, parsed: dict[str, dict[str, float | None]]) -> list[dict]:
-  """parsed → financials 행(당기 + 가능하면 전기)."""
+def _build_rows(
+  company_id: str, year: int, parsed: dict[str, dict[str, float | None]], report_nm: str | None = None
+) -> list[dict]:
+  """parsed → financials 행(당기 + 가능하면 전기). 결산월이 12월이 아니면 보고서명으로 연도·결산일을 고친다."""
+  (fy, end), (prior_fy, prior_end) = _period_keys(report_nm, year)
   rows: list[dict] = []
   curr_row: dict = {
     'company_id': company_id,
     'period_type': 'annual',
-    'fiscal_year': year,
+    'fiscal_year': fy,
     'fiscal_quarter': None,
-    'period_end_date': f'{year}-12-31',
+    'period_end_date': end,
     'currency': 'KRW',
     'source': SOURCE_DART,
   }
@@ -238,9 +247,9 @@ def _build_rows(company_id: str, year: int, parsed: dict[str, dict[str, float | 
     prev_row: dict = {
       'company_id': company_id,
       'period_type': 'annual',
-      'fiscal_year': year - 1,
+      'fiscal_year': prior_fy,
       'fiscal_quarter': None,
-      'period_end_date': f'{year - 1}-12-31',
+      'period_end_date': prior_end,
       'currency': 'KRW',
       'source': SOURCE_DART,
     }
@@ -389,11 +398,11 @@ def _collect_dart_domestic_in_session(w, odr, manual: dict[str, str]) -> None:
 
       company_rows: list[dict] = []
       for y in years:
-        parsed, src = _collect_year(odr, corp_code, y)
+        parsed, src, report_nm = _collect_year(odr, corp_code, y)
         if not parsed:
           continue
         logger.info(f'[{idx}/{len(pending)}] [{ticker}] {y} via {src}: {list(parsed.keys())}')
-        company_rows.extend(_build_rows(cid, y, parsed))
+        company_rows.extend(_build_rows(cid, y, parsed, report_nm))
 
       if not company_rows:
         logger.warning(

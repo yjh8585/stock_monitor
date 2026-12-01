@@ -91,6 +91,63 @@ class StatedFiscalYearTest(unittest.TestCase):
         self.assertIsNone(stated('무슨보고서 (2022.99)'))
 
 
+class PeriodKeysTest(unittest.TestCase):
+    """보고서명 결산월 → (fiscal_year, period_end_date) 당기·전기 짝.
+
+    2026-12-02 국내기업DB 대조: 3월 결산 22곳이 「YYYY-12-31 · 끝나는 해」로 적재돼 있었다.
+    규칙 = AGENTS.md 「비-12월 결산 fiscal_year」 — 12월이 아니면 결산일이 속한 해 − 1.
+    """
+
+    def test_12월_결산은_그대로(self):
+        self.assertEqual(aud._period_keys('감사보고서 (2024.12)', 2024),
+                         ((2024, '2024-12-31'), (2023, '2023-12-31')))
+
+    def test_3월_결산은_앞_해_실제_결산일(self):
+        self.assertEqual(aud._period_keys('감사보고서 (2024.03)', 2024),
+                         ((2023, '2024-03-31'), (2022, '2023-03-31')))
+
+    def test_9월_결산도_앞_해(self):
+        self.assertEqual(aud._period_keys('[기재정정]감사보고서 (2025.09)', 2025),
+                         ((2024, '2025-09-30'), (2023, '2024-09-30')))
+
+    def test_2월_결산_윤년_말일(self):
+        self.assertEqual(aud._period_keys('감사보고서 (2024.02)', 2024)[0], (2023, '2024-02-29'))
+
+    def test_연도를_안_밝힌_보고서는_요청_연도_12월(self):
+        self.assertEqual(aud._period_keys('감사보고서', 2024),
+                         ((2024, '2024-12-31'), (2023, '2023-12-31')))
+        self.assertEqual(aud._period_keys(None, 2024)[0], (2024, '2024-12-31'))
+
+
+class RequestYearsTest(unittest.TestCase):
+    """12월이 아닌 회사는 보고서 표기 연도로 한 해 뒤까지 찾아야 가장 최근 사업연도가 들어온다."""
+
+    def test_12월_결산은_대상_연도_그대로(self):
+        self.assertEqual(aud._request_years([2025, 2024], 12), [2025, 2024])
+        self.assertEqual(aud._request_years([2025, 2024], None), [2025, 2024])
+
+    def test_3월_결산은_한_해_뒤_표기_연도(self):
+        self.assertEqual(aud._request_years([2025, 2024], 3), [2026, 2025])
+
+
+class CollectCompanyKeysTest(unittest.TestCase):
+    """`_collect_company` 가 고른 보고서의 결산월로 행 키를 만든다(네트워크 함수는 가짜로)."""
+
+    def setUp(self):
+        self._orig = (aud._get_audit_candidates, aud._read_year)
+        aud._get_audit_candidates = lambda dart, corp, y: [(f'r{y}', f'감사보고서 ({y}.03)', False)]
+        aud._read_year = lambda corp, y, cands: (
+            {'revenue': {'current': 100.0, 'prior': 90.0}}, 'separate', cands[0][1])
+
+    def tearDown(self):
+        aud._get_audit_candidates, aud._read_year = self._orig
+
+    def test_3월_결산_보고서는_앞_해_실제_결산일로_적재(self):
+        rows = aud._collect_company(None, 'cid', '00000000', [2026])
+        got = sorted((r['fiscal_year'], r['period_end_date'], r['revenue']) for r in rows)
+        self.assertEqual(got, [(2024, '2025-03-31', 90.0), (2025, '2026-03-31', 100.0)])
+
+
 class AuditReportPickTest(unittest.TestCase):
     def test_정정본이_연도를_넘어_이기지_못한다(self):
         """🔴 이 회귀가 실제 사고다 — 옛 코드는 2022 정정본을 골랐다."""
