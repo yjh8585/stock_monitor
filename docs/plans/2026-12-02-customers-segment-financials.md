@@ -47,7 +47,7 @@
   - `metric CHECK IN ('revenue','profit')`.
   - `measure text not null` — 회사 지표 원문 이름(`EBIT-adjusted`·`Adjusted operating income`·`Operating result`·`영업이익`·`Net revenues`) · `measure_ko text not null`(한국어 이름 · 화면 제목).
   - `value` 음수 허용(이익만 — 매출 음수는 검사기가 거른다: 내부거래 제거 행).
-  - `UNIQUE(document_id, kind, metric, measure, label_raw, period_grain, period)`(S9 — 같은 부문에 지표가 둘).
+  - `UNIQUE(document_id, kind, metric, measure, label_raw, period_grain, period, unit)`(S9 — 같은 부문에 지표가 둘 · unit = Codex #25).
 - 처리 표식 = `customer_documents.segment_at timestamptz null`(요약 없는 과거 문서에도 찍힌다).
 - RLS enable · 정책 없음 · `trg_skip_identical_update` · `CONFIDENTIAL_TABLES` · 캐시 태그(세 곳 + `scripts/lib/revalidate.py`).
 
@@ -65,6 +65,30 @@
 - `lib/customers/segments.ts`(순수 · vitest): 행 → 탭 2개(부문·지역 · 빈 탭 숨김) · 매출 = 누적 막대(`breakdown.ts` 의 `chartOf` 재사용 — export) · 이익 = 지표(measure)별 표(행 = 부문 · 열 = 최근 기간 + 연간 · 칸 = 이익 + 이익률 · 호버 = 전년 동기 대비 증감률). 반기만 내는 회사(예: 부문 이익을 반기·연간만)는 그 꼴로 표를 만든다(`pickGrain`).
 - 컴포넌트: 매출 = `HyundaiQuarterlyRegionsChart`(그대로) · 이익 = `CustomerBreakdownTable` 에 선택 인자(금액 + 이익률 · YoY 를 % 증감률로) — 기존 호출부(점유율 표)는 인자 없이 지금과 같다 · 뜻 상자·출처 = `CustomerBreakdown` 의 `TermsBox`·`SourceLink` 를 export 해 재사용.
 - S7: `buildBreakdown` 호출 전에 새 절에 매출 값이 있는 회사면 금액 단위 매출 행을 뺀다(판정 함수 하나 · vitest).
+
+### Codex 계획 대조 반영 (2026-12-02 · 33항목 · 메인 검산)
+
+채택 — 설계를 이렇게 고친다:
+
+- **#25 통화** — 현지 통화와 달러 환산을 나란히 싣는 공시가 있다 → UNIQUE·적재 키에 `unit` 추가(마이그레이션·`_key` · 시험 `test_currencies_kept_apart`).
+- **#22 큰 PDF** — 50MB 넘는 PDF 는 `LargePdf`(raw 없음·경로만)로 온다. `SourcePages` 는 raw 만 봐서 빈 글이 된다 → `customer_segments.source_pages()` 가 경로로 연다(시험 `LargePdfTest`). 다운로드 실패와 「점수 0」 은 CLI 에서 따로 센다(실패는 표식 안 찍음).
+- **#17 검증 경로** — 기존 `verify` 를 부르면 kind·음수에서 막힌다 → 새 `verify` 를 따로 썼다(쪽 검사 → 인용 대조 → 배수 표지).
+- **#18 증감률 거르기(일부)** — `looks_like_growth` 는 부호째 견줘서 음수 값은 늘 통과한다 → `|값| < 1만` 이면 `too_small` 로 버리는 모양 검사를 더했다(이익률·증감률을 금액으로 읽은 꼴). 「+ 붙은 양수 금액」 거짓 양성은 재무표에 드물어 시범(Task 4) 실측으로 본다.
+- **#1·#2 차트 타입·제목** — `chartOf` 의 `BreakdownRow.kind` 가 region|model|share 라 segment 를 못 받는다 → `segments.ts` 에서 kind 를 바꿔 넘기지 않고 `chartOf` 가 실제로 읽는 칸만 받는 타입으로 좁힌다(Task 6). 묶음 = kind·metric·measure·unit · 제목 = `measure_ko`.
+- **#3·#4 차트 합계** — 차트는 검증된 매출만. 막대 합계 = «보이는 부문의 합»이지 회사 연결 합계가 아니다(합계·제거 행은 적재 때 버린다 · `is_total_label`). 계획서의 「회사 발표 합계」 문구는 틀렸으니 이렇게 고친다.
+- **#12 기간 꼴** — `pickGrain` 은 연간이 하나라도 있으면 연간을 고른다 → 차트는 그대로 쓰되, 이익 표는 분기·반기·연간 열을 명시적으로 고른다(반기+연간만 있는 회사 vitest).
+- **#11 이익 표** — 칸별 이익률(같은 구분·기간·통화의 매출로 계산)·증감률은 `segments.ts` 가 계산해 넘긴다. 매출이 없거나 0 이면 이익률 칸 비움 · 전년 이익이 0 이하이면 증감률 비움.
+- **#10 뜻 상자** — 지표별 항목(measure·measure_ko + 정의)을 따로 만든다.
+- **#14 S7** — 판정 = 「새 절에 실제로 그려질 검증 매출이 있는가」 · 숨기는 대상 = 기존 탭의 통화 단위 `sales`·`revenue` 둘 다(vitest).
+- **#27 겹침** — 로컬 소급은 워크플로가 돌지 않는 시간에(정기 = 평일 KST 08:00 시작 · `cron: '0 23 * * 0-4'` · Task 5 실행 전 `gh run list` 로 진행 중 실행이 없는지 확인).
+- **#30 `--scan`** — API 도 표식도 건드리지 않는 별도 경로.
+- **#31** — Task 7 에서 워크플로 머리 주석(실행 순서·종료 코드)도 갱신.
+
+기각·보류:
+
+- **#21 image_only 사유** — 이미 `image_only:<quote_not_in_source|value_not_in_quote…>` 로 사유가 붙는다. 더 가를 필요 없음.
+- **#5 상·하위 구분** — 지시문에 「하위 구분은 상위만」을 두고, 화면은 `dropSubLabels` 를 그대로 거친다. 분기 합으로 연간 만들기는 매출 차트에만(이익은 합산 안 함).
+- **#8·#20·#23·#29·#32·#33 확인 실패** — 넘긴 파일 밖이라 못 본 것. #20 은 시험으로 메웠다(괄호·△ 음수가 verified 까지 감).
 
 ## 짝짓기 표
 

@@ -661,6 +661,7 @@ export type Database = {
           parse_note: string | null;
           parse_status: string;
           published_at: string;
+          segment_at: string | null;
           sha256: string | null;
           source: string;
           source_id: string;
@@ -678,6 +679,7 @@ export type Database = {
           parse_note?: string | null;
           parse_status?: string;
           published_at: string;
+          segment_at?: string | null;
           sha256?: string | null;
           source: string;
           source_id: string;
@@ -695,6 +697,7 @@ export type Database = {
           parse_note?: string | null;
           parse_status?: string;
           published_at?: string;
+          segment_at?: string | null;
           sha256?: string | null;
           source?: string;
           source_id?: string;
@@ -1091,6 +1094,118 @@ export type Database = {
           },
           {
             foreignKeyName: 'customer_reported_results_document_id_fkey';
+            columns: ['document_id'];
+            isOneToOne: false;
+            referencedRelation: 'customer_documents';
+            referencedColumns: ['id'];
+          },
+        ];
+      };
+      customer_segment_ir: {
+        Row: {
+          company_id: string;
+          definition: string | null;
+          document_id: number;
+          extractor: string;
+          id: number;
+          kind: string;
+          label_ko: string;
+          label_raw: string;
+          measure: string;
+          measure_ko: string;
+          metric: string;
+          page: number | null;
+          period: string;
+          period_grain: string;
+          published_at: string;
+          quote: string;
+          unit: string;
+          value: number;
+          verified: boolean;
+          verify_note: string | null;
+        };
+        Insert: {
+          company_id: string;
+          definition?: string | null;
+          document_id: number;
+          extractor: string;
+          id?: number;
+          kind: string;
+          label_ko: string;
+          label_raw: string;
+          measure: string;
+          measure_ko: string;
+          metric: string;
+          page?: number | null;
+          period: string;
+          period_grain: string;
+          published_at: string;
+          quote: string;
+          unit: string;
+          value: number;
+          verified?: boolean;
+          verify_note?: string | null;
+        };
+        Update: {
+          company_id?: string;
+          definition?: string | null;
+          document_id?: number;
+          extractor?: string;
+          id?: number;
+          kind?: string;
+          label_ko?: string;
+          label_raw?: string;
+          measure?: string;
+          measure_ko?: string;
+          metric?: string;
+          page?: number | null;
+          period?: string;
+          period_grain?: string;
+          published_at?: string;
+          quote?: string;
+          unit?: string;
+          value?: number;
+          verified?: boolean;
+          verify_note?: string | null;
+        };
+        Relationships: [
+          {
+            foreignKeyName: 'customer_segment_ir_company_id_fkey';
+            columns: ['company_id'];
+            isOneToOne: false;
+            referencedRelation: 'companies';
+            referencedColumns: ['id'];
+          },
+          {
+            foreignKeyName: 'customer_segment_ir_company_id_fkey';
+            columns: ['company_id'];
+            isOneToOne: false;
+            referencedRelation: 'domestic_stocks_view';
+            referencedColumns: ['id'];
+          },
+          {
+            foreignKeyName: 'customer_segment_ir_company_id_fkey';
+            columns: ['company_id'];
+            isOneToOne: false;
+            referencedRelation: 'humanoid_stocks_view';
+            referencedColumns: ['id'];
+          },
+          {
+            foreignKeyName: 'customer_segment_ir_company_id_fkey';
+            columns: ['company_id'];
+            isOneToOne: false;
+            referencedRelation: 'parts_top100_stocks_view';
+            referencedColumns: ['id'];
+          },
+          {
+            foreignKeyName: 'customer_segment_ir_company_id_fkey';
+            columns: ['company_id'];
+            isOneToOne: false;
+            referencedRelation: 'related_stocks_view';
+            referencedColumns: ['id'];
+          },
+          {
+            foreignKeyName: 'customer_segment_ir_document_id_fkey';
             columns: ['document_id'];
             isOneToOne: false;
             referencedRelation: 'customer_documents';
