@@ -1,0 +1,91 @@
+# 고객사 「부문·지역별 실적」 + 차트 합계 레이블 (2026-12-02)
+
+지시 원문 = [`2026-11-11-customers-page-revisions_최초지시.md`](./2026-11-11-customers-page-revisions_최초지시.md) 「추가 지시 (2026-12-02)」 · 앞 계획 = [`2026-11-11-customers-page-revisions.md`](./2026-11-11-customers-page-revisions.md)(C 절 결정 C1~C10) · 이행 = [`_결정이행.md`](./2026-12-02-customers-segment-financials_결정이행.md)
+
+**목표**: (1) 지역·차종·점유율 차트에서 범례로 계열을 꺼도 합계 레이블이 남게 한다. (2) 고객사마다 부문별·지역별 매출과 이익을 회사 공시 그대로 모아 새 절에 보인다 — 과거 2년은 API 로 소급, 앞으로는 정기 수집에 포함.
+
+## 전역 제약 (앞 계획 그대로)
+
+- 🔴 레포는 공개 — 손익 고객명·매출 비중·「○○는 우리 고객」 문장을 코드·주석·시험·커밋·GHA 로그에 쓰지 않는다(시험은 `Acme Motors`). OEM 이름은 써도 된다. 수집 대상은 «고객 명단»이 아니라 기존 matrix(`parser_tickers() | IR_LISTS`)에서 파생.
+- 사외비 표는 `confidentialDb` 로만 · `'use cache'` 엔 `cacheLife('days')` · 새 캐시 태그는 세 곳(`verify_revalidate_tags.py`) · 새 사외비 표 5-step(Architecture §7-G).
+- 출력엔 건수·검사 사유만(금액 출력 금지 — 수집기 기존 규칙).
+
+## 확정된 결정
+
+| #   | 결정                                                                                                       | 근거                    |
+| --- | ---------------------------------------------------------------------------------------------------------- | ----------------------- |
+| S1  | 화면 = 새 절 「부문·지역별 실적」 · 「실적」 절 바로 아래(지역·차종·점유율 절보다 위)                      | 사용자 선택 2026-12-02  |
+| S2  | 이익 = 회사가 부문·지역별로 공시한 이익 지표를 이름 그대로 · 뜻 상자에 정의 · 이익률 = 같은 칸 매출로 계산 | 사용자 선택 2026-12-02  |
+| S3  | 과거 소급 = 최근 2년 · API 로 읽기(실제 과금)                                                              | 사용자 선택 2026-12-02  |
+| S4  | 정기 = `collect-customer-docs.yml` 「분해」 뒤 「부문·지역 실적」 step(`--api`) 추가                       | 사용자 승인 2026-12-02  |
+| S5  | 합계 레이블 = 투명 앵커 막대 + 보이는 계열 합(`sumVisibleStack` · 다 켜져 있으면 회사 발표 합계 그대로)    | 기존 패턴(경영관리 7곳) |
+| S6  | 계획서 = 새 파일(이 문서)                                                                                  | 사용자 선택 2026-12-02  |
+| S7  | 기존 지역·차종 탭의 금액 매출 = 새 절에 그 회사 매출 값이 있으면 숨김(없으면 그대로) — C9 자리 이동        | 사용자 선택 2026-12-02  |
+| S8  | 소급 범위 = 회사당 문서 종류 하나(API 0 쪽 점수 실측으로 고름 · 약 90건 · 약 15~20 USD 추정)               | 사용자 선택 2026-12-02  |
+| S9  | 한 회사가 부문 이익 지표를 둘 이상 내면 지표별 표를 따로(고르지 않는다)                                    | grill-me 2026-12-02     |
+
+#### 앞 결정과의 관계
+
+- C5(소급 = API 0)·C2(최근 1년)·C7(수준 값만 — 이익 없음)은 «지역·차종·점유율» 표의 결정이다. 이번 실적 표는 S2·S3 를 따른다 — 기존 표의 규칙은 그대로.
+- C1(국내 3사 = OEM 탭 부품)은 대수 지역·차종에 대한 것 — OEM 탭에 부문 실적이 없으니(실측: `components/oem-companies` 에 부문 실적 없음) 국내 3사·모비스도 이번 표에 넣는다.
+- C9(모비스 지역별 매출 = 지역 탭) → S7 로 새 절에 값이 있으면 그쪽으로 옮겨 보인다.
+- C2 포드 제외(E1) 유지.
+
+## 실측 (2026-12-02)
+
+- `customer_breakdown_ir` 금액 매출 = GM·리비안·폭스바겐·폴라리스·모비스만(차종·지역 탭 안) · 이익 0행. 원인 = 요약기 C 재료(`customer_summary_prompt.py` 66줄)·분해 지시문(`llm_breakdown.py` SYSTEM)이 판매·출하·점유율만 대상.
+- 같은 표에 넣을 수 없는 이유: `save_document` 가 문서 행을 «전부» 지우고 다시 넣는다(대수 행 유실) · `shape_problem` 이 음수를 거부(적자 부문) · `keep_for_company` 가 국내 3사 점유율만 남김.
+- 2년 안 실적 문서(실적 보도자료·발표·정기보고서·주주서한·팩트시트) 약 235건 중 요약이 있는 것은 최근 1년분 위주(예: GM 32건 중 11) → 요약 «C 재료 쪽»에 기댈 수 없다 → 쪽은 코드로 고른다.
+- 읽기 모델 = 요약기와 같은 `claude-opus-5-5`(입력 4 · 출력 20 USD/백만 토큰 · `summarize_customer_docs.py`).
+
+## 설계
+
+### 데이터 — 새 사외비 표 `customer_segment_ir`
+
+- 칸 = `customer_breakdown_ir` 와 같은 꼴(`company_id`·`document_id`·`page`·`label_raw`·`label_ko`·`period_grain`·`period`·`value`·`unit`(통화 4종만)·`definition`·`quote`·`extractor`·`verified`·`verify_note`·`published_at`) + 다른 점:
+  - `kind CHECK IN ('segment','region')` — 사업 부문 / 지역.
+  - `metric CHECK IN ('revenue','profit')`.
+  - `measure text not null` — 회사 지표 원문 이름(`EBIT-adjusted`·`Adjusted operating income`·`Operating result`·`영업이익`·`Net revenues`) · `measure_ko text not null`(한국어 이름 · 화면 제목).
+  - `value` 음수 허용(이익만 — 매출 음수는 검사기가 거른다: 내부거래 제거 행).
+  - `UNIQUE(document_id, kind, metric, measure, label_raw, period_grain, period)`(S9 — 같은 부문에 지표가 둘).
+- 처리 표식 = `customer_documents.segment_at timestamptz null`(요약 없는 과거 문서에도 찍힌다).
+- RLS enable · 정책 없음 · `trg_skip_identical_update` · `CONFIDENTIAL_TABLES` · 캐시 태그(세 곳 + `scripts/lib/revalidate.py`).
+
+### 읽기 — `scripts/collect_customer_segments.py` + `scripts/lib/customer_segments.py` + `scripts/lib/llm_segments.py`
+
+- 대상 = matrix 회사(포드 제외) · 문서 종류 = 회사별 설정 `SEGMENT_DOC_TYPES`(Task 2 실측으로 정한다 · S8) · `segment_at is null` · 게시일 `--since-days`(정기 400 · 소급 760).
+- 쪽 고르기(코드 · API 0): PDF 쪽 글자층에 부문·지역 실적 낱말 점수(`segment`·`EBIT`·`operating income|profit|result`·`AOI`·`부문`·`영업이익`·`지역별 매출` 등 + 숫자 밀도) → 상위 `MAX_PAGES=6` 쪽. 비PDF 는 본문(상한 120,000자). 점수 0 이면 API 를 부르지 않고 표식만.
+  - 낱말 표본 MUST_HIT/MUST_MISS 를 시험에 박는다(한국어 부분일치 함정).
+- API = `llm_breakdown` 과 같은 호출 꼴(`summarize_customer_docs._call` · 구조화 출력 · 같은 모델·단가) · 새 SYSTEM(부문/지역 · 매출/이익 · 내부거래 제거·조정 행은 매출로 내지 않음 · 하위 구분은 상위만) · `PROMPT_VERSION`.
+- 검사 = `quote_check.check_row` + `looks_like_growth` + `scale_unmarked` 재사용(`lib.customer_breakdown` 에서 import) · 모양 검사는 새 칸 규칙. 그림 속 숫자 = `image_only`(화면 제외 · C8 과 같음).
+- 적재 = `WriteSession` · 문서 단위 지우고 넣기 → `segment_at`(기존 `save_document` 의 「표식 먼저 지우기」 순서 그대로).
+
+### 화면
+
+- `lib/customers/segments.ts`(순수 · vitest): 행 → 탭 2개(부문·지역 · 빈 탭 숨김) · 매출 = 누적 막대(`breakdown.ts` 의 `chartOf` 재사용 — export) · 이익 = 지표(measure)별 표(행 = 부문 · 열 = 최근 기간 + 연간 · 칸 = 이익 + 이익률 · 호버 = 전년 동기 대비 증감률). 반기만 내는 회사(예: 부문 이익을 반기·연간만)는 그 꼴로 표를 만든다(`pickGrain`).
+- 컴포넌트: 매출 = `HyundaiQuarterlyRegionsChart`(그대로) · 이익 = `CustomerBreakdownTable` 에 선택 인자(금액 + 이익률 · YoY 를 % 증감률로) — 기존 호출부(점유율 표)는 인자 없이 지금과 같다 · 뜻 상자·출처 = `CustomerBreakdown` 의 `TermsBox`·`SourceLink` 를 export 해 재사용.
+- S7: `buildBreakdown` 호출 전에 새 절에 매출 값이 있는 회사면 금액 단위 매출 행을 뺀다(판정 함수 하나 · vitest).
+
+## 짝짓기 표
+
+| 새 항목             | 재사용 부품                                                                 | 판정                     |
+| ------------------- | --------------------------------------------------------------------------- | ------------------------ |
+| 부문·지역 매출 막대 | `HyundaiQuarterlyRegionsChart` + `breakdown.ts chartOf`                     | 그대로 재사용(export 만) |
+| 이익·이익률 표      | `CustomerBreakdownTable`                                                    | 선택 인자 추가           |
+| 뜻 상자·출처        | `CustomerBreakdown` 의 `TermsBox`·`SourceLink`                              | export 해 재사용         |
+| 탭                  | `components/ui/tabs`                                                        | 그대로                   |
+| API 호출·검사       | `llm_breakdown`·`customer_breakdown`·`quote_check`                          | 호출 꼴·검사 함수 재사용 |
+| 적재기 CLI 꼴       | `collect_customer_breakdown.py`(`--company`·`--api`·`--dry-run`·`--doc-id`) | 같은 꼴                  |
+
+## 작업
+
+- [x] Task 0: 합계 레이블(S5) — `HyundaiQuarterlyRegionsChartInner.tsx` 앵커 막대 · typecheck exit 0.
+- [ ] Task 1: 마이그레이션(가장 큰 번호 다음) · 적용 · 타입 재생성 · 사외비 5-step · 캐시 태그 세 곳 · `verify_revalidate_tags.py` exit 0.
+- [ ] Task 2: 쪽 고르기 + 실측(API 0) — 후보 문서 전부 `--scan`(받아서 점수만) → 회사×문서종류별 「점수 쪽 있음」 건수 표 → `SEGMENT_DOC_TYPES` 확정 · 비용 추정 갱신.
+- [ ] Task 3: `llm_segments.py`(지시문·스키마) + `customer_segments.py`(모양·검사·payload) + CLI · Python 시험(가짜 회사 · 음수 이익 · 매출 음수 거부 · 증감률 거부 · 낱말 표본) · 모의 응답 시험.
+- [ ] Task 4: 시범 API — 회사 2곳(PDF 발표 1 · EDGAR 보도자료 1) 각 1문서 → 행 수·verified 비율·실제 비용 → 원문 대조(Codex) → 소급 진행.
+- [ ] Task 5: 소급(S3·S8) — `--since-days 760 --api` 회사별 순차 · 회사마다 행 수·verified 수·비용.
+- [ ] Task 6: 화면 — `segments.ts` + vitest · 컴포넌트 · `source.ts` 조회(`cacheLife('days')`) · page.tsx 새 절 · S7 · `npm run check-all` · headless 촬영 Read.
+- [ ] Task 7: 정기(S4) — 워크플로 step · Architecture §7·§10 · `docs/customers-collection.md` · Codex 최종 diff 검토 · HANDOFF · 메모리.
+
+**완료 정의**: Task 0~7 커밋 · Python 시험·vitest·`npm run check-all`·`verify_revalidate_tags.py` 통과 · 소급 적재·화면 촬영 확인 · 푸시는 사용자 요청 시.

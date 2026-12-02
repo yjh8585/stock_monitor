@@ -16,7 +16,12 @@ import { TOOLTIP_CONTENT_STYLE } from '@/components/charts/chartTheme';
 import { OEM_COLORS } from '@/components/oem/helpers';
 import { useChartHeight } from '@/lib/useChartHeight';
 import type { HyundaiQuarterlyRegionPoint } from '@/lib/types';
-import { DATA_LABEL_STYLE, GRID_STROKE_OPACITY } from '../common/chartStyle';
+import {
+  DATA_LABEL_STYLE,
+  GRID_STROKE_OPACITY,
+  sumVisibleStack,
+  TOTAL_LABEL_ANCHOR,
+} from '../common/chartStyle';
 import { useHiddenSeries } from '../common/useHiddenSeries';
 
 /** 값 단위 — label 은 툴팁 꼬리, tick 'thousand_units' = 천대 값을 만/M 로 접는 축(기본) · 'plain' = 숫자 그대로. */
@@ -66,7 +71,7 @@ function sortRegionsByTotal(data: HyundaiQuarterlyRegionPoint[]): string[] {
  *  Legend 클릭으로 시리즈 hide/show 토글 (#1). */
 export default function HyundaiQuarterlyRegionsChartInner({ data, unit = DEFAULT_UNIT }: Props) {
   const height = useChartHeight(280, 320, 360);
-  const { isHidden, legendProps } = useHiddenSeries();
+  const { hidden, isHidden, legendProps } = useHiddenSeries();
 
   const { regions, chartData, yoyByLabel } = useMemo(() => {
     const names = sortRegionsByTotal(data);
@@ -74,11 +79,15 @@ export default function HyundaiQuarterlyRegionsChartInner({ data, unit = DEFAULT
       period_label: d.period_label,
       total: d.total,
       ...d.regions,
+      // 합계 레이블은 투명 앵커 막대에 — 마지막 계열에 달면 그 계열을 범례로 끌 때 레이블도 사라진다.
+      // 다 켜져 있으면 회사 발표 합계(total) 그대로, 하나라도 끄면 보이는 계열의 합.
+      __anchor: TOTAL_LABEL_ANCHOR,
+      __labelTotal: hidden.size === 0 ? d.total : sumVisibleStack(d.regions, names, hidden),
     }));
     // 전년 동기 대비(있는 점만) — 툴팁이 기간 이름으로 찾는다(계열 이름과 섞이지 않게 행 밖에 둔다).
     const yoy = new Map(data.filter((d) => d.yoy).map((d) => [d.period_label, d]));
     return { regions: names, chartData: rows, yoyByLabel: yoy };
-  }, [data]);
+  }, [data, hidden]);
   const fmtYoy = (v: number | null | undefined) =>
     v == null ? '' : ` · YoY ${v > 0 ? '+' : ''}${v.toFixed(1)}%`;
 
@@ -144,19 +153,25 @@ export default function HyundaiQuarterlyRegionsChartInner({ data, unit = DEFAULT
               isAnimationActive={false}
               radius={isLast ? [3, 3, 0, 0] : undefined}
               hide={isHidden(r)}
-            >
-              {/* 마지막 stack에만 합계 LabelList — 분기별 총합을 막대 위에 표시 (#6 13px bold). */}
-              {isLast && (
-                <LabelList
-                  dataKey="total"
-                  position="top"
-                  formatter={fmtTotalLabel}
-                  style={DATA_LABEL_STYLE}
-                />
-              )}
-            </Bar>
+            />
           );
         })}
+        {/* 합계 앵커 — 스택 맨 위 투명 막대(범례·툴팁 제외). 범례로 계열을 꺼도 합계가 남는다. */}
+        <Bar
+          dataKey="__anchor"
+          stackId="region"
+          fill="transparent"
+          isAnimationActive={false}
+          legendType="none"
+          tooltipType="none"
+        >
+          <LabelList
+            dataKey="__labelTotal"
+            position="top"
+            formatter={fmtTotalLabel}
+            style={DATA_LABEL_STYLE}
+          />
+        </Bar>
       </BarChart>
     </ResponsiveContainer>
   );
