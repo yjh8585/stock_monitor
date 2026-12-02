@@ -54,7 +54,7 @@
 ### 읽기 — `scripts/collect_customer_segments.py` + `scripts/lib/customer_segments.py` + `scripts/lib/llm_segments.py`
 
 - 대상 = matrix 회사(포드 제외) · 문서 종류 = 회사별 설정 `SEGMENT_DOC_TYPES`(Task 2 실측으로 정한다 · S8) · `segment_at is null` · 게시일 `--since-days`(정기 400 · 소급 760).
-- 쪽 고르기(코드 · API 0): PDF 쪽 글자층에 부문·지역 실적 낱말 점수(`segment`·`EBIT`·`operating income|profit|result`·`AOI`·`부문`·`영업이익`·`지역별 매출` 등 + 숫자 밀도) → 상위 `MAX_PAGES=6` 쪽. 비PDF 는 본문(상한 120,000자). 점수 0 이면 API 를 부르지 않고 표식만.
+- 쪽 고르기(코드 · API 0): PDF 쪽 글자층에 부문·지역 실적 낱말 점수(`segment`·`EBIT`·`operating income|profit|result`·`AOI`·`부문`·`영업이익`·`지역별 매출` 등 + 숫자 밀도) → 상위 `MAX_PAGES=6` 쪽. 비PDF 는 본문(상한 120,000자 · 점수도 그 앞부분으로 잰다 — 뒤쪽에만 낱말이 있으면 표식 없이 경고). 점수 0 이면 API 를 부르지 않고 표식만.
   - 낱말 표본 MUST_HIT/MUST_MISS 를 시험에 박는다(한국어 부분일치 함정).
 - API = `llm_breakdown` 과 같은 호출 꼴(`summarize_customer_docs._call` · 구조화 출력 · 같은 모델·단가) · 새 SYSTEM(부문/지역 · 매출/이익 · 내부거래 제거·조정 행은 매출로 내지 않음 · 하위 구분은 상위만) · `PROMPT_VERSION`.
 - 검사 = `quote_check.check_row` + `looks_like_growth` + `scale_unmarked` 재사용(`lib.customer_breakdown` 에서 import) · 모양 검사는 새 칸 규칙. 그림 속 숫자 = `image_only`(화면 제외 · C8 과 같음).
@@ -103,7 +103,7 @@
 | P911.DE  | periodic           | PDF 2/2 적중 · 발표는 6쪽짜리 0점이 섞임                                            |
 | 국내 4사 | presentation       | PDF 2/2 적중 · 잠정실적 공시는 비PDF                                                |
 
-- 🔴 비PDF 는 본문 전체가 점수 대상이라 늘 「있음」이다 — 실측으로 못 가른다. STLA·VW 는 시범(Task 4)의 행 수로 판정한다.
+- 🔴 비PDF 는 쪽을 못 고르니 「점수 > 0 이면 본문 전체를 보낸다」뿐이다 — 안내 페이지는 0점으로 걸러지지만(위 VFS·VW), 낱말만 있고 표가 없는 본문은 실측으로 못 가른다. STLA·VW 는 시범(Task 4)의 행 수로 판정한다. (최종 검토 정정: 처음엔 「늘 있음」이라 적었으나 위 표와 어긋났다 · 점수는 보내는 앞부분 120,000자로만 잰다.)
 - 규모 추정 = 2년 안 해당 종류 약 99건 × 건당 약 0.12~0.2 USD ≈ 13 USD(승인 범위 약 90건 · 15~20 USD 안).
 
 ### Task 4 시범 (2026-12-02 · 실제 API 3건 · 합계 약 0.77 USD)
