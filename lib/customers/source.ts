@@ -27,13 +27,7 @@ import {
   type ModelQuarterTable,
 } from './volume';
 import { buildBreakdown, type BreakdownRow, type BreakdownTab } from './breakdown';
-import {
-  buildSegments,
-  dropAmountSales,
-  hasSegmentRevenue,
-  type SegmentRow,
-  type SegmentTab,
-} from './segments';
+import { buildSegments, dropAmountSales, type SegmentRow, type SegmentTab } from './segments';
 import { revenueKrw, type RateRow } from './krw';
 import { guidanceSignal, type SignalColor } from './signals';
 import {
@@ -848,10 +842,8 @@ export async function getCustomerIr(slug: string): Promise<CustomerIr | null> {
     collectStatus,
     docSummaries,
     newsWeeks,
-    // S7 — 새 절에 그려질 매출이 있으면 기존 탭의 금액 매출(모비스 지역별 매출 등)을 뺀다(같은 숫자가 두 절에 뜨지 않게).
-    breakdown: buildBreakdown(
-      hasSegmentRevenue(segments) ? dropAmountSales(breakdownRows) : breakdownRows
-    ),
+    // S7 — 새 절에 매출 차트가 그려지는 탭과 짝인 기존 탭에서만 금액 매출을 뺀다(같은 숫자가 두 절에 뜨지 않게 · 짝 = segments.ts S7_PAIR).
+    breakdown: buildBreakdown(dropAmountSales(breakdownRows, segments)),
     segments,
   };
 }

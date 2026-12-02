@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import type { BreakdownRow } from './breakdown';
-import { buildSegments, dropAmountSales, hasSegmentRevenue, type SegmentRow } from './segments';
+import { buildSegments, dropAmountSales, type SegmentRow } from './segments';
 
 // 가짜 회사 — 사외비 이름을 시험에 쓰지 않는다.
 const seg = (o: Partial<SegmentRow>): SegmentRow => ({
@@ -80,7 +80,96 @@ describe('부문·지역 실적 — 탭', () => {
     const intl = table.rows.find((r) => r.label === '해외')!;
     expect(intl.values).toEqual([40, 40, -150, -150]);
     expect(intl.sub).toEqual([2, 2, -7.5, -7.5]);
-    expect(intl.yoy).toEqual([null, null, null, null]); // 적자 전환 — 비율로 말하지 않는다
+    // 계획서 #11 — 전년 이익이 0 이하일 때만 비운다(올해 적자는 계산한다: −150 / 40 − 1 = −475%)
+    expect(intl.yoy).toEqual([null, null, -475, -475]);
+  });
+
+  it('전년 이익이 0 이하면 증감률을 비운다', () => {
+    const rows = sample().map((r) =>
+      r.metric === 'profit' && r.label_ko === '북미' && r.period === '2025-Q1'
+        ? { ...r, value: -50e6 }
+        : r
+    );
+    const na = buildSegments(rows)[0].tables[0].rows.find((r) => r.label === '북미')!;
+    expect(na.yoy).toEqual([null, null, null, 18.2]);
+  });
+
+  it('이익률 분모 — 통화가 다른 매출은 쓰지 않는다', () => {
+    const rows = sample().map((r) =>
+      r.metric === 'revenue' && r.period === '2026-Q2' ? { ...r, unit: 'EUR' as const } : r
+    );
+    const na = buildSegments(rows)[0].tables[0].rows.find((r) => r.label === '북미')!;
+    expect(na.sub?.at(-1)).toBeNull();
+  });
+
+  it('이익률 분모 — 같은 문서의 매출을 먼저 쓴다(다른 문서가 더 최신이어도)', () => {
+    const rows = [
+      ...sample(),
+      seg({ document_id: 9, period: '2026-Q2', value: 20_000e6, published_at: '2026-12-01' }),
+    ];
+    const na = buildSegments(rows)[0].tables[0].rows.find((r) => r.label === '북미')!;
+    expect(na.sub?.at(-1)).toBe(12.6); // 문서 1 의 10,300 — 문서 9 의 20,000 이 아니다
+  });
+
+  it('이익률 분모 — 같은 칸에 매출 지표가 둘이면 비운다(어느 쪽인지 모른다)', () => {
+    const rows = [
+      ...sample(),
+      seg({
+        measure: 'External revenue',
+        measure_ko: '외부 매출',
+        period: '2026-Q2',
+        value: 4_000e6,
+      }),
+    ];
+    const na = buildSegments(rows)[0].tables[0].rows.find((r) => r.label === '북미')!;
+    expect(na.sub?.at(-1)).toBeNull();
+    expect(na.sub?.[0]).toBe(10);
+  });
+
+  it('증감률의 전년 값은 같은 문서의 비교 열을 먼저 쓴다', () => {
+    // 문서 7(2026-Q2 공시)이 당기 1,300 과 비교 열 2025-Q2 = 1,000(재작성)을 함께 냈다 · 옛 문서 1 의 2025-Q2 는 1,100
+    const rows = [
+      ...sample().filter((r) => !(r.metric === 'profit' && r.period === '2026-Q2')),
+      seg({
+        document_id: 7,
+        metric: 'profit',
+        measure: 'EBIT-adjusted',
+        measure_ko: '조정 EBIT',
+        period: '2026-Q2',
+        value: 1_300e6,
+        published_at: '2026-08-01',
+      }),
+      seg({
+        document_id: 7,
+        metric: 'profit',
+        measure: 'EBIT-adjusted',
+        measure_ko: '조정 EBIT',
+        period: '2025-Q2',
+        value: 1_000e6,
+        published_at: '2026-08-01',
+      }),
+      // 더 최신 문서 8 이 그 전년 칸만 다른 기준으로 냈다 — 칸 표시는 문서 8 이 이기지만 증감률 분모는 문서 7 의 비교 열
+      seg({
+        document_id: 8,
+        metric: 'profit',
+        measure: 'EBIT-adjusted',
+        measure_ko: '조정 EBIT',
+        period: '2025-Q2',
+        value: 1_100e6,
+        published_at: '2026-09-01',
+      }),
+    ];
+    const na = buildSegments(rows)[0].tables[0].rows.find((r) => r.label === '북미')!;
+    expect(na.yoy.at(-1)).toBe(30); // 1,300 / 1,000 − 1
+  });
+
+  it('지표 이름 표기가 조금 달라도(띄어쓰기·대소문자·하이픈) 한 표', () => {
+    const rows = sample().map((r) =>
+      r.metric === 'profit' && r.period === '2026-Q2' ? { ...r, measure: 'EBIT - Adjusted' } : r
+    );
+    const t = buildSegments(rows)[0];
+    expect(t.tables.map((x) => x.title)).toEqual(['조정 EBIT (분기)']);
+    expect(t.tables[0].rows.find((r) => r.label === '북미')!.yoy.at(-1)).toBe(18.2);
   });
 
   it('이익률은 같은 구분·기간·통화의 매출이 있을 때만', () => {
@@ -146,7 +235,7 @@ describe('부문·지역 실적 — 탭', () => {
       raw: ['EBIT-adjusted'],
       definition: null,
     });
-    expect(t.sources.map((s) => s.docId)).toContain(1);
+    expect(t.sources.map((s) => s.docId).sort()).toEqual([1, 2]);
   });
 });
 
@@ -169,23 +258,38 @@ describe('S7 — 새 절에 매출이 있으면 기존 탭의 금액 매출을 �
     ...o,
   });
 
-  it('그려질 매출이 있어야 참 — 이익만 있으면 거짓', () => {
-    expect(hasSegmentRevenue(buildSegments(sample()))).toBe(true);
-    expect(hasSegmentRevenue(buildSegments(sample().filter((r) => r.metric === 'profit')))).toBe(
-      false
-    );
+  const key = (r: BreakdownRow) => `${r.kind}|${r.metric}|${r.unit}`;
+
+  it('새 절에 그려질 매출이 없으면(이익만) 아무것도 안 뺀다', () => {
+    const rows = [b({ metric: 'sales', unit: 'KRW' })];
+    const tabs = buildSegments(sample().filter((r) => r.metric === 'profit'));
+    expect(dropAmountSales(rows, tabs)).toEqual(rows);
   });
 
-  it('금액 단위의 sales·revenue 만 뺀다 — 대수 sales · 구성비는 남긴다', () => {
+  it('짝 단위 — 새 「사업 부문」 매출은 기존 「차종·브랜드·부문」 금액만 · 기존 「지역」 금액은 남긴다', () => {
+    const rows = [
+      b({ kind: 'model', metric: 'sales', unit: 'KRW' }),
+      b({ kind: 'model', metric: 'sales_detail', unit: 'KRW' }),
+      b({ kind: 'region', metric: 'revenue', unit: 'USD' }),
+    ];
+    expect(dropAmountSales(rows, buildSegments(sample())).map(key)).toEqual(['region|revenue|USD']);
+  });
+
+  it('새 「지역」 매출은 기존 「지역」 금액(세분 포함)만 뺀다 — 대수 · 구성비(sales 이름이어도)는 남긴다', () => {
+    const tabs = buildSegments(sample().map((r) => ({ ...r, kind: 'region' as const })));
     const rows = [
       b({ metric: 'sales', unit: 'units' }),
       b({ metric: 'sales', unit: 'KRW' }),
-      b({ metric: 'revenue', unit: 'USD' }),
-      b({ metric: 'sales_mix', unit: 'pct' }),
+      b({ metric: 'revenue_detail', unit: 'USD' }),
+      b({ metric: 'sales', unit: 'pct' }),
+      b({ metric: 'revenue', unit: 'share_pct' }),
+      b({ kind: 'model', metric: 'sales', unit: 'KRW' }),
     ];
-    expect(dropAmountSales(rows).map((r) => `${r.metric}|${r.unit}`)).toEqual([
-      'sales|units',
-      'sales_mix|pct',
+    expect(dropAmountSales(rows, tabs).map(key)).toEqual([
+      'region|sales|units',
+      'region|sales|pct',
+      'region|revenue|share_pct',
+      'model|sales|KRW',
     ]);
   });
 });

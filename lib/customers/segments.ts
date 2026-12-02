@@ -20,6 +20,7 @@ import {
   sourcesOf,
   type BreakdownChart,
   type BreakdownGrain,
+  type BreakdownKind,
   type BreakdownRow,
   type BreakdownSource,
   type BreakdownTable,
@@ -91,6 +92,16 @@ function toChartRow(r: SegmentRow): BreakdownRow {
 const latest = (a: SegmentRow | undefined, b: SegmentRow) =>
   !a || newer(toChartRow(b), toChartRow(a)) ? b : a;
 
+/** 지표 이름 묶음 열쇠 — 문서마다 LLM 이 「EBIT-adjusted」·「EBIT - Adjusted」처럼 다르게 적어도 한 표로(최종 검토). */
+const measureKey = (m: string) => m.toLowerCase().replace(/[^\p{L}\p{N}]/gu, '');
+
+/** 열쇠 → 행 목록. */
+function indexBy(rows: SegmentRow[], key: (r: SegmentRow) => string): Map<string, SegmentRow[]> {
+  const out = new Map<string, SegmentRow[]>();
+  for (const r of rows) out.set(key(r), [...(out.get(key(r)) ?? []), r]);
+  return out;
+}
+
 /** 표 꼴 — 분기·연간은 있으면 늘 · 반기는 분기가 없을 때 · 누계는 분기·반기 둘 다 없을 때(Codex #12 — 연간이 반기를 지우지 않게). */
 function tableGrains(rows: SegmentRow[]): SegmentGrain[] {
   const has = new Set(rows.map((r) => r.period_grain));
@@ -102,7 +113,9 @@ function tableGrains(rows: SegmentRow[]): SegmentGrain[] {
   return out;
 }
 
-/** 이익 표 하나(지표 하나 × 꼴 하나). revenue = 같은 종류의 매출 행 전부(이익률 분모). used 에 그린 행을 쌓는다. */
+/** 이익 표 하나(지표 하나 × 꼴 하나). revenue = 같은 종류의 매출 행 전부(이익률 분모). used 에 그린 행을 쌓는다.
+ *  칸 = 그 칸의 최신 문서 값. 이익률 분모·전년 값은 «그 칸을 낸 문서»의 것을 먼저 쓴다 — 회사가 부문을 다시 나누면
+ *  문서마다 기준이 달라서(최종 검토 Codex #4·#5). 같은 문서에 매출 지표가 둘이면(전체·외부) 어느 쪽인지 몰라 비운다. */
 function profitTable(
   key: string,
   title: string,
@@ -113,19 +126,19 @@ function profitTable(
 ): BreakdownTable | null {
   const u = CHART_UNITS[rows[0].unit];
   const k = (label: string, g: string, p: string) => `${g}\u0000${label}\u0000${p}`;
-  const cell = new Map<string, SegmentRow>();
-  for (const r of rows)
-    cell.set(
-      k(r.label_ko, r.period_grain, r.period),
-      latest(cell.get(k(r.label_ko, r.period_grain, r.period)), r)
-    );
-  const rev = new Map<string, SegmentRow>();
-  for (const r of revenue)
-    if (r.unit === rows[0].unit)
-      rev.set(
-        k(r.label_ko, r.period_grain, r.period),
-        latest(rev.get(k(r.label_ko, r.period_grain, r.period)), r)
-      );
+  const keyOf = (r: SegmentRow) => k(r.label_ko, r.period_grain, r.period);
+  const all = indexBy(rows, keyOf);
+  const cell = new Map(
+    [...all].map(([key, rs]) => [key, rs.reduce<SegmentRow | undefined>(latest, undefined)!])
+  );
+  const rev = indexBy(
+    revenue.filter((r) => r.unit === rows[0].unit),
+    keyOf
+  );
+  const sameDocFirst = (cands: SegmentRow[], docId: number) => {
+    const same = cands.filter((c) => c.document_id === docId);
+    return same.length > 0 ? same : cands;
+  };
   const periods = [...new Set(rows.filter((r) => r.period_grain === grain).map((r) => r.period))]
     .sort((a, b) => periodSortKey(grain, a).localeCompare(periodSortKey(grain, b)))
     .slice(-TABLE_COLUMNS);
@@ -143,19 +156,24 @@ function profitTable(
     const values = at.map((r) => (r ? round(r.value) : null));
     const sub = periods.map((p, i) => {
       const r = at[i];
-      const m = rev.get(k(label, grain, p));
-      if (r && m) used.push(m);
-      return r && m && m.value > 0 ? round1((r.value / m.value) * 100) : null;
+      if (!r) return null;
+      const pool = sameDocFirst(rev.get(k(label, grain, p)) ?? [], r.document_id);
+      if (new Set(pool.map((m) => measureKey(m.measure))).size !== 1) return null;
+      const m = pool.reduce<SegmentRow | undefined>(latest, undefined)!;
+      used.push(m);
+      return m.value > 0 ? round1((r.value / m.value) * 100) : null;
     });
     const yoy = periods.map((p, i) => {
       const r = at[i];
       const pp = prevPeriod(grain, p);
-      const prev = pp ? cell.get(k(label, grain, pp)) : undefined;
       if (r) used.push(r);
-      if (r && prev) used.push(prev);
-      return r && prev && prev.value > 0 && r.value >= 0
-        ? round1((r.value / prev.value - 1) * 100)
-        : null;
+      if (!r || !pp) return null;
+      const prev = sameDocFirst(all.get(k(label, grain, pp)) ?? [], r.document_id).reduce<
+        SegmentRow | undefined
+      >(latest, undefined);
+      if (prev) used.push(prev);
+      // 계획서 #11 — 전년 이익이 0 이하일 때만 비운다(올해 적자는 그대로 계산)
+      return prev && prev.value > 0 ? round1((r.value / prev.value - 1) * 100) : null;
     });
     return { label, values, yoy, sub };
   });
@@ -205,7 +223,7 @@ export function buildSegments(rows: SegmentRow[]): SegmentTab[] {
     if (inKind.length === 0) continue;
     const groups = new Map<string, SegmentRow[]>();
     for (const r of inKind) {
-      const k = `${r.metric}|${r.measure}|${r.unit}`;
+      const k = `${r.metric}|${measureKey(r.measure)}|${r.unit}`;
       groups.set(k, [...(groups.get(k) ?? []), r]);
     }
     const revenue = inKind.filter((r) => r.metric === 'revenue');
@@ -247,13 +265,16 @@ export function buildSegments(rows: SegmentRow[]): SegmentTab[] {
   return tabs;
 }
 
-/** S7 판정 — 새 절에 실제로 그려질 매출 차트가 있는가(원시 행 한 건이 아니라 · Codex #14). */
-export function hasSegmentRevenue(tabs: SegmentTab[]): boolean {
-  return tabs.some((t) => t.charts.length > 0);
-}
+/** S7 짝 — 새 절 탭 → 같은 숫자가 실려 있을 기존 「지역·차종·점유율」 탭. */
+const S7_PAIR: Record<SegmentKind, BreakdownKind> = { region: 'region', segment: 'model' };
 
-/** S7 — 기존 「지역·차종·점유율」 행에서 금액 단위 매출(sales·revenue)만 뺀다. 대수 sales·구성비는 남긴다. */
-export function dropAmountSales(rows: BreakdownRow[]): BreakdownRow[] {
+/**
+ * S7 — 새 절에 매출 차트가 «그려지는» 탭과 짝인 기존 탭에서만 금액 단위 매출(sales·revenue · 세분 `_detail` 포함)을 뺀다.
+ * 대수·구성비는 남긴다. 짝이 아닌 탭은 그대로(새 절에 부문 매출만 있을 때 기존 지역 매출까지 사라지지 않게 · 최종 검토).
+ */
+export function dropAmountSales(rows: BreakdownRow[], tabs: SegmentTab[]): BreakdownRow[] {
+  const hidden = new Set(tabs.filter((t) => t.charts.length > 0).map((t) => S7_PAIR[t.kind]));
   const amount = (u: BreakdownRow['unit']) => u !== 'units' && u !== 'pct' && u !== 'share_pct';
-  return rows.filter((r) => !((r.metric === 'sales' || r.metric === 'revenue') && amount(r.unit)));
+  const isSales = (m: string) => ['sales', 'revenue'].includes(m.replace(/_detail$/, ''));
+  return rows.filter((r) => !(hidden.has(r.kind) && isSales(r.metric) && amount(r.unit)));
 }
