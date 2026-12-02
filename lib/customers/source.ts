@@ -27,6 +27,13 @@ import {
   type ModelQuarterTable,
 } from './volume';
 import { buildBreakdown, type BreakdownRow, type BreakdownTab } from './breakdown';
+import {
+  buildSegments,
+  dropAmountSales,
+  hasSegmentRevenue,
+  type SegmentRow,
+  type SegmentTab,
+} from './segments';
 import { revenueKrw, type RateRow } from './krw';
 import { guidanceSignal, type SignalColor } from './signals';
 import {
@@ -140,6 +147,8 @@ export interface CustomerIr {
   newsWeeks: NewsWeek[];
   /** 「지역·차종·점유율」 탭 — verified 만 · 값 없는 탭은 빠진다(결정 C4·C8). */
   breakdown: BreakdownTab[];
+  /** 「부문·지역별 실적」 탭 — verified 만 · 값 없는 탭은 빠진다(계획 2026-12-02 · 결정 S1). */
+  segments: SegmentTab[];
 }
 
 export interface CustomerDetail {
@@ -612,6 +621,39 @@ async function fetchBreakdown(companyId: string): Promise<BreakdownRow[]> {
   }));
 }
 
+/** 부문·지역별 매출·이익 — verified 만 · 문서 제목·URL 은 document_id 외래키로. 정렬 = PK(id). */
+async function fetchSegments(companyId: string): Promise<SegmentRow[]> {
+  const rows = await fetchAllPages('customer_segment_ir', (from, to) =>
+    confidentialDb
+      .from('customer_segment_ir')
+      .select(
+        'document_id,page,kind,metric,measure,measure_ko,label_raw,label_ko,period_grain,period,value,unit,definition,published_at,customer_documents(title,url)'
+      )
+      .eq('company_id', companyId)
+      .eq('verified', true)
+      .order('id', { ascending: true })
+      .range(from, to)
+  );
+  return rows.map((r) => ({
+    document_id: r.document_id,
+    page: r.page,
+    kind: r.kind as SegmentRow['kind'],
+    metric: r.metric as SegmentRow['metric'],
+    measure: r.measure,
+    measure_ko: r.measure_ko,
+    label_raw: r.label_raw,
+    label_ko: r.label_ko,
+    period_grain: r.period_grain as SegmentRow['period_grain'],
+    period: r.period,
+    value: Number(r.value),
+    unit: r.unit as SegmentRow['unit'],
+    definition: r.definition,
+    published_at: r.published_at,
+    doc_title: r.customer_documents?.title ?? null,
+    doc_url: r.customer_documents?.url ?? null,
+  }));
+}
+
 /** 검증된 회사 공시 실적 행 — 회사별. 정렬 = PK 전체(company_id, period_grain, period, metric). */
 async function fetchReportedMany(ids: string[]): Promise<Map<string, ReportedRow[]>> {
   const rows = await fetchAllPages('customer_reported_results', (from, to) =>
@@ -760,6 +802,7 @@ export async function getCustomerIr(slug: string): Promise<CustomerIr | null> {
   cacheTag('customer_doc_summaries');
   cacheTag('customer_news_weekly');
   cacheTag('customer_breakdown_ir');
+  cacheTag('customer_segment_ir');
   const account = (await fetchAccounts()).find((a) => a.slug === slug);
   if (!account) return null;
   const id = account.company_id;
@@ -774,6 +817,7 @@ export async function getCustomerIr(slug: string): Promise<CustomerIr | null> {
     docSummaries,
     newsWeeks,
     breakdownRows,
+    segmentRows,
   ] = await Promise.all([
     fetchCompanies([id]),
     fetchDocuments(id),
@@ -785,11 +829,13 @@ export async function getCustomerIr(slug: string): Promise<CustomerIr | null> {
     fetchDocSummaries(id),
     fetchNewsWeeks(id),
     fetchBreakdown(id),
+    fetchSegments(id),
   ]);
   const company = companies.get(id);
   if (!company) return null; // hidden·병합된 회사 — getCustomerDetail 과 같은 판정
   const guidanceRows = guidance.get(id) ?? [];
   const reportCurrency = reportCurrencyOf(reported);
+  const segments = buildSegments(segmentRows);
   return {
     earningsRule: company.dart_corp_code ? 'financials' : 'company_first',
     reportCurrency,
@@ -802,7 +848,11 @@ export async function getCustomerIr(slug: string): Promise<CustomerIr | null> {
     collectStatus,
     docSummaries,
     newsWeeks,
-    breakdown: buildBreakdown(breakdownRows),
+    // S7 — 새 절에 그려질 매출이 있으면 기존 탭의 금액 매출(모비스 지역별 매출 등)을 뺀다(같은 숫자가 두 절에 뜨지 않게).
+    breakdown: buildBreakdown(
+      hasSegmentRevenue(segments) ? dropAmountSales(breakdownRows) : breakdownRows
+    ),
+    segments,
   };
 }
 

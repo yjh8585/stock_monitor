@@ -56,8 +56,16 @@ export interface BreakdownTable {
   unitLabel: string;
   /** prevLabel = 호버 YoY 의 비교 기간(전년 동기) 이름. */
   columns: { period: string; label: string; prevLabel: string | null }[];
-  /** yoy = 전년 동기 대비 차이(%p) — 칸 호버에 보인다. 전년 값이 없으면 null. */
-  rows: { label: string; values: (number | null)[]; yoy: (number | null)[] }[];
+  /** yoy = 전년 동기 대비 차이(%p) — 칸 호버에 보인다. 전년 값이 없으면 null.
+   *  sub = 칸 아래 작은 글(부문 이익 표의 이익률 % — segments.ts) · 없으면 안 그린다. */
+  rows: {
+    label: string;
+    values: (number | null)[];
+    yoy: (number | null)[];
+    sub?: (number | null)[];
+  }[];
+  /** 호버 단위 — 비율 표는 차이(%p · 기본) · 금액 표는 증감률(%). */
+  yoyUnit?: '%p' | '%';
 }
 
 /** 뜻 상자 한 줄 — 한국어 이름 · 문서 원문 표기들 · 정의(문서에 있으면). */
@@ -90,7 +98,7 @@ export const KIND_TITLE: Record<BreakdownKind, string> = {
   share: '점유율',
 };
 
-const GRAIN_LABEL: Record<BreakdownGrain, string> = {
+export const GRAIN_LABEL: Record<BreakdownGrain, string> = {
   quarter: '분기',
   half: '반기',
   ytd: '누계',
@@ -131,7 +139,7 @@ function metricLabel(metric: string, unit: BreakdownUnit): string {
   return METRIC_LABEL[metric] ?? metric.replaceAll('_', ' ');
 }
 
-const CHART_UNITS: Record<
+export const CHART_UNITS: Record<
   string,
   { div: number; digits: number; label: string; tick: 'thousand_units' | 'plain' }
 > = {
@@ -215,7 +223,7 @@ export function pickGrain(periodsByGrain: Map<BreakdownGrain, Set<string>>): Bre
 }
 
 /** 최근 공시가 먼저 — 같은 날이면 문서 id 큰 것. */
-function newer(a: BreakdownRow, b: BreakdownRow): boolean {
+export function newer(a: BreakdownRow, b: BreakdownRow): boolean {
   return a.published_at !== b.published_at
     ? a.published_at > b.published_at
     : a.document_id > b.document_id;
@@ -486,7 +494,7 @@ function annualView(
  * 둘 다 없거나 연간이 막대 하나뿐이면 분기·월·반기·시점 중 기간이 가장 많은 꼴(2개 이상 · 연간도 없으면 1개도)을 앞에 둔다.
  * 분기도 후보다 — 흐름이 아닌 「25Q2·26Q2」나 단독 Q2 는 연간·누계를 못 만들면 갈 곳이 없어 사라졌다(Codex 검토 2026-11-12).
  */
-function chartOf(
+export function chartOf(
   key: string,
   title: string,
   rows: BreakdownRow[],
@@ -681,7 +689,7 @@ function termsOf(rows: BreakdownRow[]): BreakdownTerm[] {
 }
 
 /** 출처 = 화면에 실제로 그린 행의 문서·쪽(개수 상한 없음 — 잘라 내면 보이는 값의 출처가 빠진다). 최신 문서부터. */
-function sourcesOf(rows: BreakdownRow[]): BreakdownSource[] {
+export function sourcesOf(rows: BreakdownRow[]): BreakdownSource[] {
   const out = new Map<number, BreakdownSource>();
   for (const r of rows) {
     const s = out.get(r.document_id) ?? {

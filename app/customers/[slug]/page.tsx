@@ -11,6 +11,7 @@ import CustomerNewsWeekly from '@/components/customers/CustomerNewsWeekly';
 import CustomerVolumeCompare from '@/components/customers/CustomerVolumeCompare';
 import CustomerEarningsSchedule from '@/components/customers/CustomerEarningsSchedule';
 import CustomerBreakdown from '@/components/customers/CustomerBreakdown';
+import CustomerSegments from '@/components/customers/CustomerSegments';
 import { domesticOemNodes } from '@/components/customers/CustomerDomesticOem';
 import { getCurrentUser } from '@/lib/auth/get-current-user';
 import { canAccess } from '@/lib/auth/permissions';
@@ -171,6 +172,11 @@ export default async function CustomerPage({ params }: { params: Promise<{ slug:
             </p>
           )}
         </section>
+        {/* 「실적」 바로 아래 — 부문·지역별 매출·이익(결정 S1). segments 는 'use cache' 새 필드라 옛 캐시 항목엔 없을 수 있다. */}
+        <CustomerSegments
+          tabs={ir?.segments ?? []}
+          anchoredDocIds={(ir?.docSummaries ?? []).map((s) => s.docId)}
+        />
         {ir && (
           <section className="space-y-3">
             <h2 className="text-base font-semibold">가이던스</h2>

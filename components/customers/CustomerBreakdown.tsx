@@ -15,7 +15,7 @@ import {
 import CustomerBreakdownTable from './CustomerBreakdownTable';
 
 /** 출처 링크 — 상세에 요약 카드가 있으면 그 카드(#doc-<id>), 없으면 원문(PDF 면 첫 쪽으로 · 새 창). */
-function SourceLink({ s, anchored }: { s: BreakdownSource; anchored: boolean }) {
+export function SourceLink({ s, anchored }: { s: BreakdownSource; anchored: boolean }) {
   const pages = s.pages.length > 0 ? ` · ${s.pages.join('·')}쪽` : '';
   const text = `${s.publishedAt} ${s.title}${pages}`;
   if (anchored)
@@ -34,7 +34,7 @@ function SourceLink({ s, anchored }: { s: BreakdownSource; anchored: boolean }) 
 }
 
 /** 뜻 상자 — 물량 절 정의 상자(CustomerVolumeCompare)와 같은 클래스. 원문 표기·정의가 없는 이름은 싣지 않는다. */
-function TermsBox({ terms }: { terms: BreakdownTerm[] }) {
+export function TermsBox({ terms }: { terms: BreakdownTerm[] }) {
   const shown = terms.filter((t) => t.raw.length > 0 || t.definition);
   if (shown.length === 0) return null;
   return (

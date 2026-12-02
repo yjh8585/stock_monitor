@@ -4,10 +4,19 @@ import { cn } from '@/lib/utils';
 import HighlightRow from './HighlightRow';
 
 export default function CustomerBreakdownTable({ table }: { table: BreakdownTable }) {
+  // 부문 이익 표(segments.ts)만 yoyUnit '%'·sub(이익률)를 싣는다 — 비율 표는 지금처럼 차이(%p)·한 줄.
+  const yoyUnit = table.yoyUnit ?? '%p';
+  const hasSub = table.rows.some((r) => r.sub?.some((v) => v != null));
   return (
     <div className="space-y-1">
       <p className="text-sm font-medium">
         {table.title} <span className="text-xs text-muted-foreground">단위 {table.unitLabel}</span>
+        {hasSub && (
+          <span className="text-xs text-muted-foreground">
+            {' '}
+            · 아래 작은 글 = 이익률(같은 칸 매출 대비)
+          </span>
+        )}
       </p>
       <div className="overflow-x-auto">
         <table className="text-xs tabular-nums">
@@ -28,11 +37,12 @@ export default function CustomerBreakdownTable({ table }: { table: BreakdownTabl
                 {r.values.map((v, i) => {
                   const c = table.columns[i];
                   const d = r.yoy[i];
-                  // 호버 = 전년 동기 대비 차이(%p) — 비율끼리라 증감률이 아니라 차이로 보인다.
+                  // 호버 = 전년 동기 대비 — 비율 표는 차이(%p) · 금액 표는 증감률(%).
                   const hint =
                     d == null || c.prevLabel == null
                       ? undefined
-                      : `${c.prevLabel} 대비 ${d > 0 ? '+' : ''}${d.toFixed(1)}%p`;
+                      : `${c.prevLabel} 대비 ${d > 0 ? '+' : ''}${d.toFixed(1)}${yoyUnit}`;
+                  const sub = r.sub?.[i];
                   return (
                     <td
                       key={c.period}
@@ -44,6 +54,9 @@ export default function CustomerBreakdownTable({ table }: { table: BreakdownTabl
                       )}
                     >
                       {v == null ? '—' : v.toLocaleString('ko-KR', { maximumFractionDigits: 1 })}
+                      {sub != null && (
+                        <div className="text-muted-foreground">{sub.toFixed(1)}%</div>
+                      )}
                     </td>
                   );
                 })}
