@@ -213,6 +213,9 @@ def cross_check(results: list[tuple[SegRow, bool, str]]) -> list[tuple[SegRow, b
   바꿔 붙여도 통과한다(최종 검토 · 시범 76행엔 0건). 싼 두 꼴만 미검증으로 내린다(틀린 값보다 빈 칸이 낫다):
   - 구분·지표·꼴·통화가 같은데 기간만 다른 두 행의 값이 같다 → 둘 다 'dup_across_periods'
   - 같은 칸(구분·꼴·기간·통화)의 이익이 매출과 같다 → 이익 행 'profit_eq_revenue'
+  - 같은 기간 매출 묶음(종류·지표 이름·꼴·기간·통화)에서 하나라도 떨어졌다 → 남은 매출 행도 'partial_group'.
+    차트는 기간마다 한 문서의 구분을 쌓으니 일부만 남으면 막대가 전체 매출처럼 보인다(2026-12-02 실데이터 ·
+    포르쉐 2024 금융서비스만). 합계 줄(total_label)은 원래 빠지는 줄이라 세지 않는다 · 이익은 표가 줄별이라 둔다.
   SHORTCUT: 행·열 머리 대조가 아니다 → 실데이터에서 엇갈림이 보이면 인용을 「행 이름 + 그 칸 숫자」로 좁히고 열 머리를 대조한다."""
   out = list(results)
   verified = [i for i, (_, ok, _n) in enumerate(out) if ok]
@@ -230,6 +233,11 @@ def cross_check(results: list[tuple[SegRow, bool, str]]) -> list[tuple[SegRow, b
   for i, (r, ok, _n) in enumerate(out):
     if ok and r.metric == 'profit' and (r.kind, r.label_raw, r.period_grain, r.period, r.unit, float(r.value)) in revenue:
       out[i] = (r, False, 'profit_eq_revenue')
+  group = lambda r: (r.kind, _norm_measure(r.measure), r.period_grain, r.period, r.unit)
+  broken = {group(r) for r, ok, n in out if not ok and n != 'total_label' and r.metric == 'revenue'}
+  for i, (r, ok, _n) in enumerate(out):
+    if ok and r.metric == 'revenue' and group(r) in broken:
+      out[i] = (r, False, 'partial_group')
   return out
 
 

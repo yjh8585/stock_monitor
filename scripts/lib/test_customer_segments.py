@@ -177,10 +177,24 @@ class CrossCheckTest(unittest.TestCase):
 
   def test_same_value_two_periods(self):
     a, b = _row(period='2026-Q3'), _row(period='2025-Q3')
-    c = _row(label_raw='Europe', label_ko='유럽', value=2100e6, quote='Europe 2,100')
+    c = _row(label_raw='Europe', label_ko='유럽', value=2100e6, quote='Europe 2,100', metric='profit', measure='EBIT')
     out = cs.cross_check([(a, True, 'ok'), (b, True, 'ok'), (c, True, 'ok')])
     self.assertEqual([(ok, n) for _, ok, n in out],
                      [(False, 'dup_across_periods'), (False, 'dup_across_periods'), (True, 'ok')])
+
+  def test_partial_revenue_group_dropped(self):
+    """같은 문서·기간 매출 묶음에서 하나라도 떨어지면 남은 것도 뺀다 — 일부 부문만으로 쌓인 막대가 전체 매출처럼 보인다
+    (2026-12-02 실데이터: 포르쉐 2024 금융서비스만 · 모비스 2026 분기). 합계 줄은 원래 빠지니 예외 · 이익 표는 줄별이라 둔다."""
+    na = _row()
+    eu = _row(label_raw='Europe', label_ko='유럽', value=2100e6)
+    other_q = _row(label_raw='Europe', label_ko='유럽', period='2026-Q2', value=1900e6)
+    prof = _row(label_raw='Europe', label_ko='유럽', metric='profit', measure='EBIT', value=150e6)
+    out = cs.cross_check([(na, False, 'image_only:x'), (eu, True, 'ok'), (other_q, True, 'ok'), (prof, True, 'ok')])
+    self.assertEqual([(ok, n) for _, ok, n in out],
+                     [(False, 'image_only:x'), (False, 'partial_group'), (True, 'ok'), (True, 'ok')])
+    total = _row(label_raw='Total', label_ko='합계', value=14445e6)
+    out = cs.cross_check([(total, False, 'total_label'), (eu, True, 'ok')])
+    self.assertEqual(out[1][1:], (True, 'ok'))
 
   def test_profit_equals_revenue(self):
     rev = _row()
