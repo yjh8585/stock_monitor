@@ -5,9 +5,9 @@
  * - 매출 = 누적 막대 — breakdown.ts 의 chartOf 를 그대로 쓴다(행을 BreakdownRow 로 바꿔 넘긴다 · chartOf 는 kind·metric 을
  *   읽지 않는다). 막대 합계 = «보이는 부문의 합»이지 회사 연결 합계가 아니다(합계·제거 행은 적재 때 버린다).
  * - 이익 = 지표(measure)마다 표(S9) — 칸 = 이익 · 칸 아래 = 이익률(같은 구분·기간·통화의 매출로 계산) ·
- *   호버 = 전년 동기 대비 증감률(전년이 0 이하이거나 올해 적자면 비움 — 적자 전환을 % 로 말하지 않는다).
+ *   호버 = 전년 동기 대비 증감률(전년이 0 이하면 비움 · 계획서 #11).
  * - 이익은 더하지 않는다(분기 합으로 연간을 만들지 않는다) — 회사가 공시한 칸만.
- * - 묶음 = (지표 원문 이름, 통화) · 제목 = 지표 한국어 이름(measure_ko).
+ * - 묶음 = (지표, 통화) · 제목 = 지표 한국어 이름(measure_ko). 문서마다 갈린 이름은 unify 가 먼저 하나로 맞춘다.
  */
 import {
   CHART_UNITS,
@@ -100,6 +100,58 @@ function indexBy(rows: SegmentRow[], key: (r: SegmentRow) => string): Map<string
   const out = new Map<string, SegmentRow[]>();
   for (const r of rows) out.set(key(r), [...(out.get(key(r)) ?? []), r]);
   return out;
+}
+
+/** 이름 묶음 열쇠 — 대소문자·띄어쓰기·기호와 「(loss)」「(손실)」 꼬리를 무시한다. */
+const nameKey = (s: string) =>
+  s
+    .toLowerCase()
+    .replace(/\/?\s*\((?:loss|손실)\)/g, '')
+    .replace(/[^\p{L}\p{N}]/gu, '');
+
+/**
+ * 문서마다 갈린 이름을 하나로 — 범위(scope) 안에서 열쇠(keysOf) 하나라도 같으면 한 묶음으로 잇고, 묶음의 최신 문서 행을
+ * 기준으로 이름을 바꾼다(apply). 실데이터(소급 2026-12-02): 한 회사의 조정 영업이익이 AOI · Adjusted operating income ·
+ * …/(loss) 셋으로, 구분 이름이 「금융 서비스 부문」·「금융서비스 부문」으로 갈려 표·줄이 쪼개졌다.
+ * SHORTCUT: 원문·한국어 이름이 둘 다 다르면 못 잇는다 → 그런 쌍이 실데이터에 보이면 회사별 별칭 표를 둔다.
+ */
+function unify(
+  rows: SegmentRow[],
+  scope: (r: SegmentRow) => string,
+  keysOf: (r: SegmentRow) => string[],
+  apply: (r: SegmentRow, canon: SegmentRow) => SegmentRow
+): SegmentRow[] {
+  const parent = rows.map((_, i) => i);
+  const find = (i: number): number => (parent[i] === i ? i : (parent[i] = find(parent[i])));
+  const first = new Map<string, number>();
+  rows.forEach((r, i) => {
+    for (const key of keysOf(r)) {
+      if (!key.split(':')[1]) continue; // 빈 이름은 잇지 않는다
+      const at = `${scope(r)}\u0000${key}`;
+      const j = first.get(at);
+      if (j === undefined) first.set(at, i);
+      else parent[find(i)] = find(j);
+    }
+  });
+  const canon = new Map<number, SegmentRow>();
+  rows.forEach((r, i) => canon.set(find(i), latest(canon.get(find(i)), r)));
+  return rows.map((r, i) => apply(r, canon.get(find(i))!));
+}
+
+/** 지표(같은 종류·지표 안) → 구분(같은 종류 안) 순으로 이름을 맞춘다. */
+function unifyNames(rows: SegmentRow[]): SegmentRow[] {
+  const measures = unify(
+    rows,
+    (r) => `${r.kind}|${r.metric}`,
+    (r) => [`m:${nameKey(r.measure)}`, `k:${nameKey(r.measure_ko)}`],
+    (r, c) => ({ ...r, measure: c.measure, measure_ko: c.measure_ko })
+  );
+  return unify(
+    measures,
+    (r) => r.kind,
+    (r) => [`k:${nameKey(r.label_ko)}`, `r:${nameKey(r.label_raw)}`],
+    (r, c) => ({ ...r, label_ko: c.label_ko })
+  );
 }
 
 /** 표 꼴 — 분기·연간은 있으면 늘 · 반기는 분기가 없을 때 · 누계는 분기·반기 둘 다 없을 때(Codex #12 — 연간이 반기를 지우지 않게). */
@@ -216,7 +268,8 @@ function termsOf(used: SegmentRow[]): BreakdownTerm[] {
 }
 
 /** 탭 목록 — 값이 없는 종류는 빠진다. */
-export function buildSegments(rows: SegmentRow[]): SegmentTab[] {
+export function buildSegments(input: SegmentRow[]): SegmentTab[] {
+  const rows = unifyNames(input);
   const tabs: SegmentTab[] = [];
   for (const kind of SEGMENT_KINDS) {
     const inKind = rows.filter((r) => r.kind === kind);

@@ -172,6 +172,43 @@ describe('부문·지역 실적 — 탭', () => {
     expect(t.tables[0].rows.find((r) => r.label === '북미')!.yoy.at(-1)).toBe(18.2);
   });
 
+  it('같은 지표가 문서마다 다른 이름(약어 · (loss) 꼬리)이어도 한 표 · 제목은 최신 문서 이름', () => {
+    // 실데이터(소급 2026-12-02): 한 회사의 조정 영업이익이 AOI · Adjusted operating income · …/(loss) 셋으로 갈려 표가 셋
+    const rows = sample().map((r) => {
+      if (r.metric !== 'profit') return r;
+      if (r.period.startsWith('2025')) return { ...r, measure: 'AOI' }; // 한국어 이름이 같다
+      if (r.period === '2026-Q2')
+        return {
+          ...r,
+          document_id: 3,
+          published_at: '2026-08-01',
+          measure: 'EBIT-adjusted/(loss)', // 원문 이름이 (loss) 꼬리만 다르다
+          measure_ko: '조정 EBIT(손실)',
+        };
+      return r;
+    });
+    const t = buildSegments(rows)[0];
+    expect(t.tables.map((x) => x.title)).toEqual(['조정 EBIT(손실) (분기)']);
+    const na = t.tables[0].rows.find((r) => r.label === '북미')!;
+    expect(na.yoy.at(-1)).toBe(18.2);
+    expect(na.sub?.at(-1)).toBe(12.6);
+  });
+
+  it('구분 이름의 띄어쓰기·원문 대소문자만 달라도 한 줄 · 이름은 최신 문서 것', () => {
+    const rows = sample().map((r) => {
+      const late = r.period.startsWith('2026');
+      const doc = late ? { document_id: 3, published_at: '2026-08-01' } : {};
+      if (r.label_ko === '해외') return { ...r, ...doc, label_ko: late ? '해외 부문' : '해외부문' };
+      return late ? { ...r, ...doc, label_raw: 'NORTH AMERICA', label_ko: '북미 지역' } : r;
+    });
+    const t = buildSegments(rows)[0];
+    expect(t.tables[0].rows.map((r) => r.label).sort()).toEqual(['북미 지역', '해외 부문']);
+    const names = new Set(
+      t.charts[0].views.flatMap((v) => v.data.flatMap((d) => Object.keys(d.regions)))
+    );
+    expect([...names].sort()).toEqual(['북미 지역', '해외 부문']);
+  });
+
   it('이익률은 같은 구분·기간·통화의 매출이 있을 때만', () => {
     const rows = sample().filter((r) => !(r.metric === 'revenue' && r.period === '2026-Q2'));
     const na = buildSegments(rows)[0].tables[0].rows.find((r) => r.label === '북미')!;
