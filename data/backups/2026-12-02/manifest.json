@@ -1,0 +1,13 @@
+{
+  "backup_date_kst": "2026-12-02",
+  "generated_at_utc": "2026-12-02T14:24:48.394448+00:00",
+  "tables": {
+    "companies": 664,
+    "financials": 4940,
+    "news": 30537,
+    "company_pages": 729,
+    "pnl_entries": 4691,
+    "market_series_daily": 38816
+  },
+  "total_compressed_bytes": 8409641
+}
