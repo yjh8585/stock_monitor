@@ -21,6 +21,10 @@ P1 = ('Acme Motors segment results ($ millions) Q3 2026 Q3 2025 '
       'International net sales 2,100 2,050 EBIT-adjusted (150) 40')
 P2 = 'Forward-looking statements and safe harbor. Our mission is to build great vehicles.'
 P3 = '부문별 실적 (단위: 억원) 차량부문 매출액 350,000 영업이익 25,000 금융부문 매출액 40,000 영업이익 △1,200'
+# EDGAR 표 글자 — 빈 칸이 '-' 로 나온다(실측 2026-12-02 · 「- 795」 는 빈 칸 다음 795) · 붙은 '-795' 는 진짜 음수
+P4 = ('Acme Financial segment results ($ millions) Operating income (loss) 2,938 660 - 3,598 281 - 795 - 1,076 '
+      'Other income (loss) 281 -795')
+P5 = 'Segment results ($ millions) North America EBIT-adjusted margin (5.0)% 3.1% net sales 12,345'
 
 
 def _pdf(*pages: str) -> bytes:
@@ -71,7 +75,7 @@ class ShapeTest(unittest.TestCase):
   def test_total_labels(self):
     # 걸려야 하는 표본(합계 행 — 쌓으면 두 번 센다)
     for s in ('Total', 'Total automotive', 'Consolidated', '합계', '연결 합계', '총계', 'Group total', 'Eliminations',
-              '내부거래 제거', 'Intersegment eliminations'):
+              '내부거래 제거', 'Intersegment eliminations', '연결조정', '기타 및 조정', 'Other adjustments'):
       self.assertTrue(cs.is_total_label(s), s)
     # 걸리면 안 되는 표본(진짜 부문·지역 이름)
     for s in ('North America', 'Volkswagen Group China', 'Automotive', 'Financial Services', '차량부문', '금융',
@@ -97,7 +101,8 @@ class PickPagesTest(unittest.TestCase):
               'Adjusted operating income by segment North America 1,234 1,100 Enlarged Europe 567 (20) Middle East & Africa 89 70',
               'Operating result Volkswagen Passenger Cars 1,234 Škoda 456 SEAT/CUPRA 78 Audi 900',
               '부문별 매출액 및 영업이익 차량 350,000 25,000 금융 40,000 3,000 기타 5,000 200',
-              '지역별 매출 국내 120,000 북미 230,000 유럽 90,000 아시아 40,000'):
+              '지역별 매출 국내 120,000 북미 230,000 유럽 90,000 아시아 40,000',
+              'Net sales by market North America 120 Europe 100 Asia 80 Africa 40'):
       self.assertGreater(cs.page_score(s), 0, s)
     # 걸리면 안 되는 표본 — 숫자가 없거나 실적 낱말이 없는 쪽
     for s in (P2, 'Deliveries by region North America 357 Europe 588 China 95',
@@ -144,6 +149,50 @@ class VerifyTest(unittest.TestCase):
     self.assertTrue(note.startswith('image_only:'), note)
 
 
+class VerifyCellTest(unittest.TestCase):
+  """최종 검토(2026-12-02) — 빈 칸 '-' 오탐 · % 칸을 금액으로 읽은 행."""
+
+  def test_edgar_empty_cell_dash_not_sign(self):
+    src = _src(P4)
+    r = _row(metric='profit', measure='Operating income (loss)', label_raw='Acme Financial', label_ko='금융',
+             period='2025-Q3', value=795e6, quote='Operating income (loss) 2,938 660 - 3,598 281 - 795 - 1,076')
+    self.assertEqual(cs.verify(r, src), (True, 'ok'))
+
+  def test_attached_minus_still_sign(self):
+    src = _src(P4)
+    r = _row(metric='profit', measure='Other income (loss)', label_raw='Acme Financial', label_ko='금융',
+             value=795e6, quote='Other income (loss) 281 -795')
+    self.assertFalse(cs.verify(r, src)[0])
+
+  def test_percent_cell_rejected(self):
+    src = _src(P5)
+    for v in (-5e6, 3.1e6):
+      r = _row(metric='profit', measure='EBIT-adjusted margin', value=v,
+               quote='North America EBIT-adjusted margin (5.0)% 3.1%')
+      self.assertEqual(cs.verify(r, src), (False, 'pct_cell'), v)
+
+
+class CrossCheckTest(unittest.TestCase):
+  """인용 대조는 「숫자가 인용에 있나」만 본다 — 같은 문서 안에서 기간·지표가 엇갈린 꼴을 싸게 거른다(최종 검토)."""
+
+  def test_same_value_two_periods(self):
+    a, b = _row(period='2026-Q3'), _row(period='2025-Q3')
+    c = _row(label_raw='Europe', label_ko='유럽', value=2100e6, quote='Europe 2,100')
+    out = cs.cross_check([(a, True, 'ok'), (b, True, 'ok'), (c, True, 'ok')])
+    self.assertEqual([(ok, n) for _, ok, n in out],
+                     [(False, 'dup_across_periods'), (False, 'dup_across_periods'), (True, 'ok')])
+
+  def test_profit_equals_revenue(self):
+    rev = _row()
+    prof = _row(metric='profit', measure='EBIT-adjusted')
+    out = cs.cross_check([(rev, True, 'ok'), (prof, True, 'ok')])
+    self.assertEqual([(ok, n) for _, ok, n in out], [(True, 'ok'), (False, 'profit_eq_revenue')])
+
+  def test_distinct_values_untouched(self):
+    rows = [(_row(period='2026-Q3'), True, 'ok'), (_row(period='2025-Q3', value=11800e6), True, 'ok')]
+    self.assertEqual(cs.cross_check(rows), rows)
+
+
 class LargePdfTest(unittest.TestCase):
   def test_path_only_content(self):
     # 50MB 넘는 PDF 는 raw 없이 임시 파일 경로만 온다(summarize_customer_docs.LargePdf)
@@ -172,6 +221,15 @@ class PayloadTest(unittest.TestCase):
     a, b = _row(unit='VND', value=5e12), _row(unit='USD', value=2e8)
     out, conflicts = cs.payloads(doc, [(a, True, 'ok'), (b, True, 'ok')])
     self.assertEqual((len(out), conflicts), (2, 0))
+
+  def test_unstorable_shape_dropped(self):
+    # DB CHECK(종류·지표·통화·꼴)에 걸리거나 숫자가 아닌 행은 넣지 않는다 — 한 행 때문에 문서 전체 insert 가 깨지지 않게
+    doc = {'id': 7, 'company_id': 'c', 'published_at': '2026-10-28'}
+    bad = [(_row(kind='model'), False, 'shape:kind:model'), (_row(value='n/a'), False, 'shape:value'),
+           (_row(quote=None), False, 'shape:empty:quote')]
+    keep = (_row(value=-5e6), False, 'shape:negative_revenue')
+    out, _ = cs.payloads(doc, [*bad, keep])
+    self.assertEqual([o['verify_note'] for o in out], ['shape:negative_revenue'])
 
   def test_measures_kept_apart(self):
     doc = {'id': 7, 'company_id': 'c', 'published_at': '2026-10-28'}

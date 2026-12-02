@@ -13,6 +13,13 @@
         --api 가 없으면 점수 있는 문서는 「API 대기」로 세고 표식을 찍지 않는다(로컬엔 키가 있어 인자 없이 부르면 과금되던
         자리를 막는다 — 대수 표 수집기와 같은 약속). 받기 실패 문서는 표식을 찍지 않는다(다음 실행이 다시 집는다).
 
+  --company TICKER --reverify [--since-days 760] [--dry-run]
+        재검사 — 이미 적재한 문서(segment_at 있음)의 행을 DB 에서 읽어 지금 검사기로 다시 판정하고 다시 넣는다.
+        원문은 다시 받지만 API 는 0. 검사 규칙을 바꾼 뒤 소급분에 적용할 때(2026-12-02 최종 검토 반영).
+
+API 응답 중단(Incomplete — 출력 한도·거절)은 0행 표식 + 경고로 닫는다 — 안 닫으면 평일마다 같은 문서를 다시 산다.
+비PDF 본문이 MAX_CHARS 를 넘고 점수 낱말이 잘린 뒤쪽에만 있으면 표식 없이 경고(beyond_limit · 읽지 못한 것과 0행을 가른다).
+
 받기 실패: 401·403·429 면 그 회사의 남은 문서를 받지 않고 멈춘다(차단·계정 정지 방지 · 전역 규칙) — 종료 코드는
 경고(exit 0 · docs/customers-collection.md 「접근 차단은 실패가 아니다」). 404·크기 초과도 경고 ·
 그 밖(5xx·연결·형식)은 오류(exit 1) — 판정은 요약기 fetch_failure_is_warning 한 곳.
@@ -33,6 +40,8 @@ SINCE_DAYS = 400   # 정기 — 분기 문서 넉넉히(소급은 --since-days 7
 _STOP_HTTP = (401, 403, 429)
 _IMG_TOKENS = 1600   # 쪽 PNG 한 장 입력 토큰 추정(RENDER_ZOOM 기준 · 시범 Task 4 실측으로 고친다)
 _OUT_TOKENS = 3000   # 문서당 출력 토큰 추정
+_ROW_COLS = ('kind,metric,measure,measure_ko,label_raw,label_ko,period_grain,period,value,unit,quote,page,definition,'
+             'extractor')
 _MIN_TEXT_PER_PAGE = 30   # 쪽당 평균 글자가 이보다 적으면 스캔본으로 본다
 
 
@@ -44,10 +53,15 @@ def _args(argv):
   p.add_argument('--doc-id', type=int, nargs='+', default=[], help='이 문서만(처리 표식·게시일·종류 무시)')
   p.add_argument('--since-days', type=int, default=SINCE_DAYS)
   p.add_argument('--api', action='store_true', help='점수 있는 문서를 API 로 읽는다(실제 과금)')
+  p.add_argument('--reverify', action='store_true', help='적재된 행을 지금 검사기로 다시 판정(API 0)')
   p.add_argument('--dry-run', action='store_true')
   a = p.parse_args(argv)
   if a.scan and (a.api or a.doc_id):
     p.error('--scan 은 --api·--doc-id 와 함께 쓰지 않는다')
+  if a.reverify and (a.api or a.scan):
+    p.error('--reverify 는 --api·--scan 과 함께 쓰지 않는다')
+  if a.per_type < 1:
+    p.error('--per-type 은 1 이상')
   return a
 
 
@@ -56,8 +70,9 @@ def _since(days: int) -> str:
 
 
 def load_targets(client, company_id: str, doc_types: tuple[str, ...], doc_ids: list[int], since: str,
-                 *, scan_per_type: int = 0) -> list[dict]:
-  """대상 문서 행(게시일 순). doc_ids 를 주면 그 문서만. scan_per_type > 0 이면 종류마다 최신 N건(표식 무시)."""
+                 *, scan_per_type: int = 0, done: bool = False) -> list[dict]:
+  """대상 문서 행(게시일 순). doc_ids 를 주면 그 문서만. scan_per_type > 0 이면 종류마다 최신 N건(표식 무시).
+  done 이면 표식이 «있는» 문서(재검사)."""
   from collect_customer_numbers import fetch_all
 
   def q():
@@ -65,7 +80,9 @@ def load_targets(client, company_id: str, doc_types: tuple[str, ...], doc_ids: l
     if doc_ids:
       return b.in_('id', doc_ids)
     b = b.in_('doc_type', list(doc_types)).gte('published_at', since)
-    return b if scan_per_type else b.is_('segment_at', 'null')
+    if scan_per_type:
+      return b
+    return b.not_.is_('segment_at', 'null') if done else b.is_('segment_at', 'null')
   docs = sorted(fetch_all(q, ('id',)), key=lambda d: (d['published_at'], d['id']))
   if scan_per_type:
     by_type = defaultdict(list)
@@ -91,20 +108,24 @@ def _est_usd(src, pages: list[int]) -> float:
 
 
 def _store(ws, doc, ticker, src, rows, totals: Counter, now: str, tag: str) -> bool:
-  """검사 → 건수·사유 한 줄 → 적재(ws 가 None 이면 dry-run). 저장 실패면 False."""
-  from lib.customer_segments import payloads, save_document, verify
-  results = [(r, *verify(r, src)) for r in rows]
+  """검사 → 건수·사유 한 줄 → 적재(ws 가 None 이면 dry-run). 저장 실패면 False — 합계엔 저장된 문서만 센다."""
+  from lib.customer_segments import cross_check, payloads, save_document, verify
+  if not src.is_pdf:
+    for r in rows:
+      r.page = None   # 비PDF 는 쪽이 없다 — 모델이 적은 쪽 번호가 출처 링크에 붙지 않게(최종 검토)
+  results = cross_check([(r, *verify(r, src)) for r in rows])
   out, conflicts = payloads(doc, results)
   notes = Counter(n.split(':')[0] for _, ok, n in results if not ok)
   ok_n = sum(1 for p in out if p['verified'])
-  totals.update(docs=1, rows=len(out), verified=ok_n, conflicts=conflicts)
   tail = (' · 실패 ' + ' '.join(f'{k} {v}' for k, v in notes.most_common())) if notes else ''
   print(f'문서 {doc["id"]} · {ticker}{tag} · 행 {len(out)} · verified {ok_n}' + (f' · 충돌 {conflicts}' if conflicts else '')
         + tail)
   if ws is None:
+    totals.update(docs=1, rows=len(out), verified=ok_n, conflicts=conflicts)
     return True
   try:
     save_document(ws, doc['id'], out, now=now)
+    totals.update(docs=1, rows=len(out), verified=ok_n, conflicts=conflicts)
     return True
   except Exception as e:
     print(f'문서 {doc["id"]} · 저장 실패({type(e).__name__})')
@@ -115,7 +136,8 @@ def run_company(client, session, a) -> int:
   import customer_parsers
   from collect_customer_numbers import _to_doc, http_status
   from lib import db, llm_guidance, llm_segments
-  from lib.customer_segments import SCAN_DOC_TYPES, SEGMENT_DOC_TYPES, page_score, pick_pages, source_pages
+  from lib.customer_segments import (SCAN_DOC_TYPES, SEGMENT_DOC_TYPES, TABLE, page_score, pick_pages, row_from_dict,
+                                     source_pages)
   from summarize_customer_docs import fetch_failure_is_warning, pdf_source, summary_source
 
   ticker = a.company
@@ -128,8 +150,10 @@ def run_company(client, session, a) -> int:
     print(f'{ticker} · 읽을 문서 종류 미정(SEGMENT_DOC_TYPES) — 건너뜀')
     return 0
   since = _since(a.since_days)
-  docs = load_targets(client, got[0]['id'], types, a.doc_id, since, scan_per_type=a.per_type if a.scan else 0)
-  mode = 'scan(API 0 · 쓰기 0)' if a.scan else ('dry-run' if a.dry_run else ('API' if a.api else 'API 대기'))
+  docs = load_targets(client, got[0]['id'], types, a.doc_id, since, scan_per_type=a.per_type if a.scan else 0,
+                      done=a.reverify)
+  mode = ('scan(API 0 · 쓰기 0)' if a.scan else 'dry-run' if a.dry_run else '재검사(API 0)' if a.reverify
+          else 'API' if a.api else 'API 대기')
   print(f'대상 문서 {len(docs)}건 · {ticker} · 게시일 {since} 이후 · {mode}')
   gha = bool(os.environ.get('GITHUB_ACTIONS'))
 
@@ -152,8 +176,21 @@ def run_company(client, session, a) -> int:
       try:
         with summary_source(mod, session, _to_doc(doc, ticker)) as (content, _sha):
           src = source_pages(content)
+          if a.reverify:
+            stored = client.table(TABLE).select(_ROW_COLS).eq('document_id', doc['id']).order('id').execute().data
+            if not stored:
+              skipped['reverify_empty'] += 1
+              continue
+            rows = [row_from_dict({**d, 'value': float(d['value'])}, extractor=d['extractor']) for d in stored]
+            errors += not _store(ws, doc, ticker, src, rows, totals, now, ' · 재검사')
+            continue
           pages = pick_pages(src)
-          has = bool(pages) if src.is_pdf else page_score(src.whole) > 0
+          # 비PDF 는 API 에 실제로 보내는 앞부분(MAX_CHARS)으로 판정한다 — 표가 잘린 뒤쪽에만 있으면 읽지 못한 것이다
+          has = bool(pages) if src.is_pdf else page_score(src.whole[:llm_segments.MAX_CHARS]) > 0
+          if not src.is_pdf and not has and page_score(src.whole) > 0:
+            skipped['beyond_limit'] += 1
+            warn(f'문서 {doc["id"]} · 비PDF 본문의 실적 낱말이 앞 {llm_segments.MAX_CHARS}자 밖에만 있다 — 표식 안 찍음')
+            continue
           scanned = _scanned(src)
           if a.scan:
             c = scan[doc['doc_type']]
@@ -175,6 +212,12 @@ def run_company(client, session, a) -> int:
             continue
           try:
             rows, (i, o) = llm_segments.read_document(llm, doc, ticker, src, pages, pdf_source(content))
+          except llm_guidance.Incomplete as e:
+            # 출력 한도·거절 — 다시 사도 같은 결과라 0행 표식으로 닫는다(최종 검토 · 안 닫으면 400일 동안 평일마다 과금)
+            skipped['incomplete'] += 1
+            warn(f'문서 {doc["id"]} · API 응답 중단({e}) — 0행으로 표식')
+            errors += not _store(ws, doc, ticker, src, [], totals, now, ' · 응답 중단')
+            continue
           except Exception as e:
             errors += 1
             print(f'문서 {doc["id"]} · API 읽기 실패({type(e).__name__})')

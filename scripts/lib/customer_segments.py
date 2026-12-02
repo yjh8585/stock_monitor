@@ -94,7 +94,7 @@ def row_from_dict(d: dict, extractor: str = 'llm') -> SegRow:
 # 합계·제거 행 — 부문을 쌓는 차트에 넣으면 회사 전체가 두 번 잡힌다. 낱말 경계로만 본다('Totalenergies' 는 부문 이름).
 _TOTAL_RE = re.compile(
   r'^(?:group\s+)?total(?:\s|$)|\btotal$|^consolidated\b|elimination|^adjustments?$|^reconciling'
-  r'|합계|총계|^연결(?:\s|$)|내부\s*거래'
+  r'|adjustments?$|합계|총계|^연결(?:\s|$)|연결\s*조정|조정$|내부\s*거래'
 )
 
 
@@ -135,7 +135,7 @@ def shape_problem(r: SegRow) -> str | None:
 # 「deliveries by region」(대수)·안내 문단(숫자 없음)은 0점이어야 한다(시험 표본).
 _PROFIT_RE = re.compile(r'ebit|operating\s+(?:income|profit|result|loss)|\baoi\b|adjusted\s+operating'
                         r'|gross\s+(?:profit|margin)|영업\s*(?:이익|손실)')
-_AXIS_RE = re.compile(r'segment|by\s+region|regional|부문|지역별')
+_AXIS_RE = re.compile(r'segment|by\s+(?:region|market|geograph)|regional|geographic|부문|지역별')
 _REVENUE_RE = re.compile(r'net\s+(?:sales|revenues?)|revenues?|매출')
 _NUM_RE = re.compile(r'\(?\d[\d,]*(?:\.\d+)?\)?')
 _MIN_NUMBERS = 4
@@ -163,6 +163,22 @@ def pick_pages(src: SourcePages, max_pages: int = MAX_PAGES) -> list[int]:
   return sorted(p for _, p in top)
 
 
+# EDGAR 표 글자의 빈 칸은 홀로 선 '-' 로 나온다('281 - 795' = 빈 칸 다음 795). 그대로 두면 증감률·부호 검사가
+# '-795' 로 읽어 정상 값을 버린다(시범 1/36 · Codex 원문 대조로 값은 맞음 확인). 붙은 '-795' 는 진짜 음수라 둔다.
+_EMPTY_CELL_RE = re.compile(r'(?<!\S)[-–—](?!\S)')
+# % 가 붙은 칸(이익률·증감률) — 그 수를 배수만 바꿔 금액으로 읽은 행을 거른다('(5.0)%' → -5e6 · 최종 검토 탐침).
+_PCT_CELL_RE = re.compile(r'(\d[\d,]*(?:\.\d+)?)\s*\)?\s*%')
+
+
+def _pct_cell(quote: str, value: float) -> bool:
+  v = abs(float(value))
+  for m in _PCT_CELL_RE.finditer(quote):
+    n = float(m.group(1).replace(',', ''))
+    if n and any(abs(v - n * 10 ** k) <= 1e-9 * max(v, 1) for k in (0, 3, 6, 8, 9, 12)):
+      return True
+  return False
+
+
 def verify(r: SegRow, src: SourcePages) -> tuple[bool, str]:
   """(verified, note). PDF 는 쪽 번호가 있어야 하고 범위 안이어야 한다(다른 쪽 글로 통과하지 않게)."""
   why = shape_problem(r)
@@ -170,8 +186,10 @@ def verify(r: SegRow, src: SourcePages) -> tuple[bool, str]:
     return False, f'shape:{why}'
   if is_total_label(r.label_raw):
     return False, 'total_label'
-  if looks_like_growth(r.quote, r.value):
+  if looks_like_growth(_EMPTY_CELL_RE.sub(' ', r.quote), r.value):
     return False, 'growth_rate'
+  if _pct_cell(r.quote, r.value):
+    return False, 'pct_cell'
   if src.is_pdf:
     if r.page is None:
       return False, 'no_page'
@@ -186,6 +204,39 @@ def verify(r: SegRow, src: SourcePages) -> tuple[bool, str]:
   return False, note
 
 
+def _norm_measure(m: str) -> str:
+  return re.sub(r'[^0-9a-z가-힣]', '', str(m).lower())
+
+
+def cross_check(results: list[tuple[SegRow, bool, str]]) -> list[tuple[SegRow, bool, str]]:
+  """같은 문서 안 교차 검사 — 인용 대조는 「숫자가 인용에 있나」만 봐서 한 줄에 나란한 전년·당년, 매출·이익을 서로
+  바꿔 붙여도 통과한다(최종 검토 · 시범 76행엔 0건). 싼 두 꼴만 미검증으로 내린다(틀린 값보다 빈 칸이 낫다):
+  - 구분·지표·꼴·통화가 같은데 기간만 다른 두 행의 값이 같다 → 둘 다 'dup_across_periods'
+  - 같은 칸(구분·꼴·기간·통화)의 이익이 매출과 같다 → 이익 행 'profit_eq_revenue'
+  SHORTCUT: 행·열 머리 대조가 아니다 → 실데이터에서 엇갈림이 보이면 인용을 「행 이름 + 그 칸 숫자」로 좁히고 열 머리를 대조한다."""
+  out = list(results)
+  verified = [i for i, (_, ok, _n) in enumerate(out) if ok]
+  series: dict[tuple, list[int]] = {}
+  for i in verified:
+    r = out[i][0]
+    series.setdefault((r.kind, r.metric, _norm_measure(r.measure), r.label_raw, r.period_grain, r.unit, float(r.value)),
+                      []).append(i)
+  for idx in series.values():
+    if len({out[i][0].period for i in idx}) > 1:
+      for i in idx:
+        out[i] = (out[i][0], False, 'dup_across_periods')
+  revenue = {(r.kind, r.label_raw, r.period_grain, r.period, r.unit, float(r.value))
+             for r, ok, _n in out if ok and r.metric == 'revenue'}
+  for i, (r, ok, _n) in enumerate(out):
+    if ok and r.metric == 'profit' and (r.kind, r.label_raw, r.period_grain, r.period, r.unit, float(r.value)) in revenue:
+      out[i] = (r, False, 'profit_eq_revenue')
+  return out
+
+
+# 저장할 수 없는 모양 — DB CHECK(종류·지표·통화·꼴·추출기)에 걸리거나 숫자가 아니다. 넣으면 문서 전체 insert 가 깨진다.
+_UNSTORABLE = ('kind', 'metric', 'unit', 'extractor', 'grain', 'value', 'empty')   # empty = None 이면 NOT NULL
+
+
 def _key(r: SegRow) -> tuple:
   # unit 포함 — 현지 통화와 달러 환산을 나란히 싣는 공시가 있다(Codex #25 · 마이그레이션 UNIQUE 와 같은 칸)
   return (r.kind, r.metric, r.measure, r.label_raw, r.period_grain, r.period, r.unit)
@@ -195,6 +246,8 @@ def payloads(doc: dict, results: list[tuple[SegRow, bool, str]]) -> tuple[list[d
   """(적재 행, 충돌 수). 같은 키가 두 번 오면 하나만(UNIQUE) — 검증된 쪽이 이긴다(대수 표 payloads 와 같은 규칙)."""
   out, seen, conflicts = [], {}, 0
   for r, ok, note in results:
+    if note.startswith('shape:') and note.split(':')[1] in _UNSTORABLE:
+      continue
     row = {**asdict(r), 'company_id': doc['company_id'], 'document_id': doc['id'], 'published_at': doc['published_at'],
            'value': float(r.value), 'verified': bool(ok), 'verify_note': note}
     k = _key(r)
