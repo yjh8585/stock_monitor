@@ -17,6 +17,13 @@
         재검사 — 이미 적재한 문서(segment_at 있음)의 행을 DB 에서 읽어 지금 검사기로 다시 판정하고 다시 넣는다.
         원문은 다시 받지만 API 는 0. 검사 규칙을 바꾼 뒤 소급분에 적용할 때(2026-12-02 최종 검토 반영).
 
+  --company TICKER --dump DIR
+        직접 읽기 1단계 — 대상 문서마다 고른 쪽 글자층을 DIR/<티커>/<문서 id>/ 에 꺼낸다(meta.json · pN.txt · body.txt).
+        API 0 · 쓰기 0. 세션 안 에이전트가 같은 지시문(llm_segments.SYSTEM)으로 읽어 rows.json 을 쓴다.
+  --company TICKER --from-json DIR [--dry-run]
+        직접 읽기 2단계 — DIR/<티커>/<문서 id>/rows.json 을 API 응답 대신 읽어 같은 검사기·적재를 거친다.
+        rows.json 이 없는 문서는 표식 없이 건너뛴다. (사용자 지시 2026-12-02 「API 그만쓰고 너가 직접 해」)
+
 API 응답 중단(Incomplete — 출력 한도·거절)은 0행 표식 + 경고로 닫는다 — 안 닫으면 평일마다 같은 문서를 다시 산다.
 비PDF 본문이 MAX_CHARS 를 넘고 점수 낱말이 잘린 뒤쪽에만 있으면 표식 없이 경고(beyond_limit · 읽지 못한 것과 0행을 가른다).
 
@@ -31,6 +38,7 @@ exit 0 정상(경고 포함) · 1 받기·API·DB 오류 1건 이상 · 2 인자
 import argparse
 import contextlib
 import os
+import pathlib
 import sys
 from collections import Counter, defaultdict
 from datetime import datetime, timedelta, timezone
@@ -54,12 +62,16 @@ def _args(argv):
   p.add_argument('--since-days', type=int, default=SINCE_DAYS)
   p.add_argument('--api', action='store_true', help='점수 있는 문서를 API 로 읽는다(실제 과금)')
   p.add_argument('--reverify', action='store_true', help='적재된 행을 지금 검사기로 다시 판정(API 0)')
+  p.add_argument('--dump', metavar='DIR', help='고른 쪽 글자층을 꺼낸다(API 0 · 쓰기 0)')
+  p.add_argument('--from-json', metavar='DIR', help='세션 에이전트가 쓴 rows.json 을 API 응답 대신 읽는다')
   p.add_argument('--dry-run', action='store_true')
   a = p.parse_args(argv)
   if a.scan and (a.api or a.doc_id):
     p.error('--scan 은 --api·--doc-id 와 함께 쓰지 않는다')
   if a.reverify and (a.api or a.scan):
     p.error('--reverify 는 --api·--scan 과 함께 쓰지 않는다')
+  if (a.dump or a.from_json) and (a.api or a.scan or a.reverify or (a.dump and a.from_json)):
+    p.error('--dump·--from-json 은 서로, 그리고 --api·--scan·--reverify 와 함께 쓰지 않는다')
   if a.per_type < 1:
     p.error('--per-type 은 1 이상')
   return a
@@ -107,6 +119,41 @@ def _est_usd(src, pages: list[int]) -> float:
   return usd(tok_in + 1500, _OUT_TOKENS)
 
 
+def _dump(root: str, ticker: str, doc: dict, src, pages: list[int], has: bool, scanned: bool) -> None:
+  """직접 읽기 1단계 — 에이전트가 읽을 글. PDF 는 고른 쪽 글자층(원래 쪽 번호로) · 비PDF 는 보내던 앞부분."""
+  import json
+  from lib.llm_segments import MAX_CHARS
+  d = pathlib.Path(root) / ticker / str(doc['id'])
+  d.mkdir(parents=True, exist_ok=True)
+  meta = {k: doc.get(k) for k in ('id', 'doc_type', 'published_at', 'title', 'url')}
+  meta.update(ticker=ticker, is_pdf=src.is_pdf, pages=pages, has=has, scanned=scanned)
+  (d / 'meta.json').write_text(json.dumps(meta, ensure_ascii=False, indent=1), encoding='utf-8')
+  if not has:
+    return
+  if src.is_pdf:
+    for pg in pages:
+      (d / f'p{pg}.txt').write_text(src.text_for(pg), encoding='utf-8')
+  else:
+    (d / 'body.txt').write_text(src.whole[:MAX_CHARS], encoding='utf-8')
+
+
+def _rows_file(root: str, ticker: str, doc_id: int):
+  """직접 읽기 2단계 — (행 목록, 버린 수) · 파일이 없으면 None. 형식이 틀린 행은 API 경로처럼 버린다."""
+  import json
+  from lib.customer_segments import row_from_dict
+  f = pathlib.Path(root) / ticker / str(doc_id) / 'rows.json'
+  if not f.exists():
+    return None
+  data = json.loads(f.read_text(encoding='utf-8'))
+  rows, bad = [], 0
+  for r in (data.get('rows') if isinstance(data, dict) else data) or []:
+    try:
+      rows.append(row_from_dict(r, extractor='llm'))
+    except (TypeError, KeyError, AttributeError):
+      bad += 1
+  return rows, bad
+
+
 def _store(ws, doc, ticker, src, rows, totals: Counter, now: str, tag: str) -> bool:
   """검사 → 건수·사유 한 줄 → 적재(ws 가 None 이면 dry-run). 저장 실패면 False — 합계엔 저장된 문서만 센다."""
   from lib.customer_segments import cross_check, payloads, save_document, verify
@@ -152,8 +199,8 @@ def run_company(client, session, a) -> int:
   since = _since(a.since_days)
   docs = load_targets(client, got[0]['id'], types, a.doc_id, since, scan_per_type=a.per_type if a.scan else 0,
                       done=a.reverify)
-  mode = ('scan(API 0 · 쓰기 0)' if a.scan else 'dry-run' if a.dry_run else '재검사(API 0)' if a.reverify
-          else 'API' if a.api else 'API 대기')
+  mode = ('scan(API 0 · 쓰기 0)' if a.scan else 'dump(API 0 · 쓰기 0)' if a.dump else 'dry-run' if a.dry_run
+          else '재검사(API 0)' if a.reverify else '직접 읽기(API 0)' if a.from_json else 'API' if a.api else 'API 대기')
   print(f'대상 문서 {len(docs)}건 · {ticker} · 게시일 {since} 이후 · {mode}')
   gha = bool(os.environ.get('GITHUB_ACTIONS'))
 
@@ -170,7 +217,7 @@ def run_company(client, session, a) -> int:
     warn('ANTHROPIC_API_KEY 없음 — 점수 있는 문서는 API 대기로 남는다(Secret 확인)')
     errors += 1
   mod = customer_parsers.module_for(ticker)
-  ctx = contextlib.nullcontext(None) if (a.dry_run or a.scan) else db.WriteSession()
+  ctx = contextlib.nullcontext(None) if (a.dry_run or a.scan or a.dump) else db.WriteSession()
   with ctx as ws:
     for doc in docs:
       try:
@@ -201,11 +248,29 @@ def run_company(client, session, a) -> int:
                   + (f'PDF {len(src.pages)}쪽 중 점수 쪽 {pages}' + (' · 스캔본' if scanned else '') if src.is_pdf
                      else f'비PDF 점수 {"있음" if has else "0"}'))
             continue
+          if a.dump:
+            _dump(a.dump, ticker, doc, src, pages if src.is_pdf else [], has, scanned)
+            skipped['dumped' if has else 'dump_no_score'] += 1
+            continue
           if not has:
             skipped['scanned_pdf' if scanned else 'no_segment_page'] += 1
             if scanned:
               warn(f'문서 {doc["id"]} · 글자층 없는 PDF(스캔본) — vision 으로 안 읽는다(D3) · 0행으로 표식')
             errors += not _store(ws, doc, ticker, src, [], totals, now, ' · 점수 쪽 없음')   # 0행 표식 — 다시 받지 않게
+            continue
+          if a.from_json:
+            try:
+              got_rows = _rows_file(a.from_json, ticker, doc['id'])
+            except ValueError as e:   # JSON 깨짐 — 그 문서만 격리(표식 안 찍음)
+              errors += 1
+              print(f'문서 {doc["id"]} · rows.json 읽기 실패({type(e).__name__})')
+              continue
+            if got_rows is None:
+              skipped['no_rows_file'] += 1
+              continue
+            rows, bad = got_rows
+            errors += not _store(ws, doc, ticker, src, rows, totals, now,
+                                 ' · 직접 읽기' + (f' · 형식 오류 {bad}' if bad else ''))
             continue
           if llm is None:
             skipped['api_wait'] += 1

@@ -193,6 +193,30 @@ class CrossCheckTest(unittest.TestCase):
     self.assertEqual(cs.cross_check(rows), rows)
 
 
+class RowsFileTest(unittest.TestCase):
+  """직접 읽기(--from-json) — 세션 에이전트가 쓴 rows.json 읽기(사용자 지시 2026-12-02 「API 그만쓰고 너가 직접 해」)."""
+
+  def test_missing_file_is_none(self):
+    import tempfile
+    import collect_customer_segments as cli
+    with tempfile.TemporaryDirectory() as td:
+      self.assertIsNone(cli._rows_file(td, 'ACME', 7))   # 없으면 표식 없이 건너뛴다
+
+  def test_bad_rows_dropped_and_counted(self):
+    import json, tempfile
+    from dataclasses import asdict
+    import collect_customer_segments as cli
+    good = {k: v for k, v in asdict(_row()).items() if k != 'extractor'}
+    with tempfile.TemporaryDirectory() as td:
+      d = pathlib.Path(td) / 'ACME' / '7'
+      d.mkdir(parents=True)
+      (d / 'rows.json').write_text(json.dumps({'rows': [good, {'kind': 'segment'}]}), encoding='utf-8')
+      rows, bad = cli._rows_file(td, 'ACME', 7)
+      self.assertEqual((len(rows), bad, rows[0].extractor), (1, 1, 'llm'))
+      (d / 'rows.json').write_text(json.dumps([good]), encoding='utf-8')   # 배열만 써도 받는다
+      self.assertEqual(len(cli._rows_file(td, 'ACME', 7)[0]), 1)
+
+
 class LargePdfTest(unittest.TestCase):
   def test_path_only_content(self):
     # 50MB 넘는 PDF 는 raw 없이 임시 파일 경로만 온다(summarize_customer_docs.LargePdf)
