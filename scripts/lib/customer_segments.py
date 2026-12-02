@@ -29,8 +29,10 @@ MIN_AMOUNT = 1e4   # 부문 매출·이익은 통화 1단위로 적재한다 —
 SCAN_DOC_TYPES = ('presentation', 'earnings_release', 'shareholder_letter', 'periodic', 'prelim_results')
 # 2026-12-02 --scan 실측(회사×종류 최신 2건 · 계획서 「Task 2 실측」 표) — PDF 로 쪽을 골라낼 수 있는 종류를 먼저.
 # 폭스바겐 periodic·presentation 은 비PDF 안내 페이지라 점수 0 → 부문 영업이익 표가 본문에 있는 보도자료 · 스텔란티스는 PDF 후보 없음.
+# GM 은 시범(Task 4)에서 발표자료 → 보도자료로 바꿨다 — 발표자료의 부문(GMNA·GMI) 값은 그림 차트뿐이라 「Automotive 전체」만
+# 남았고, 보도자료(EDGAR 표)는 부문 매출·조정 EBIT 35/36 검증.
 SEGMENT_DOC_TYPES: dict[str, tuple[str, ...]] = {
-  'GM': ('presentation',),
+  'GM': ('earnings_release',),
   'RIVN': ('shareholder_letter',),
   'PII': ('presentation',),
   'VFS': ('shareholder_letter',),
