@@ -3,6 +3,7 @@
 자격증명은 .env.local(MOBILITY_ID/PW) 로드(비노출). 이미지 경로는 batch.json.storage_folder로 필터.
 usage: python verify.py --ids 98,99,100,101,102,103
        python verify.py --ids 98,99 --base https://stock-monitor-orcin.vercel.app
+       python verify.py --ids 181,182 --mark chatgpt-2026-12-03   # 자체 조사 글(회차 파일 없음)
 """
 from __future__ import annotations
 
@@ -24,11 +25,16 @@ def main() -> int:
     ap.add_argument("--base", default="https://stock-monitor-orcin.vercel.app")
     # 로봇 글은 /humanoid/reports/<id> 에서도 떠야 한다(휴머노이드 전용 · 2026-11-17)
     ap.add_argument("--route", default="reports", help="상세 경로 (예: humanoid/reports)")
+    # 회차 파일(batch.json)이 없는 자체 조사 글은 그림 폴더 이름을 직접 준다(2026-12-03 리포트 181·182)
+    ap.add_argument("--mark", help="그림 Storage 폴더 이름 (예: chatgpt-2026-12-03). 주면 batch.json 을 읽지 않는다")
     args = ap.parse_args()
     ids = [int(x) for x in args.ids.split(",")]
 
-    batch = json.loads(run_path("batch.json").read_text(encoding="utf-8"))
-    img_mark = batch.get("storage_folder", "")
+    if args.mark is not None:
+        img_mark = args.mark
+    else:
+        batch = json.loads(run_path("batch.json").read_text(encoding="utf-8"))
+        img_mark = batch.get("storage_folder", "")
     user, pw = os.environ["MOBILITY_ID"], os.environ["MOBILITY_PW"]
 
     with sync_playwright() as p:

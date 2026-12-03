@@ -23,11 +23,11 @@
 
 - ChatGPT 공유 링크는 WebFetch 로 안 읽히고 Playwright 로 읽힌다.
 - 원고·그림 코드(`scripts/_chatgpt_r1_emag.md`·`_chatgpt_r2_china.md`·`_chatgpt_reports_charts.py`)는 gitignore 라 로컬에만 있다 — 고칠 땐 이 원고를 고친 뒤 id+title 일치 UPDATE(report.md §2-B).
-- `scripts/yt_report/verify.py` 는 회차 `batch.json` 에 묶여 있어 자체 조사 글 확인엔 못 쓴다 — 이번엔 같은 로직을 scratchpad 에 따로 짰다(레포에 안 올림).
+- `scripts/yt_report/verify.py` 는 원래 회차 `batch.json` 에 묶여 자체 조사 글엔 못 썼다 → `--mark` 인자를 더해 해결(같은 날).
 
 **재개 지점**:
 
-1. 사용자 결정 대기 — 자체 조사·ChatGPT 기반 보고서를 wrap-up 「작업방식 회고」 대상(지금은 유튜브·PDF·PPT·지식노트)에 넣을지. 넣으면 `verify.py` 를 `--mark` 인자로 회차 파일 없이도 돌게 고치는 것이 첫 반영 후보.
+1. 끝 — 사용자 선택 「넣는다」: 자체 조사·ChatGPT 기반 보고서를 wrap-up 「작업방식 회고」 대상에 넣었고(`~/.claude` wrap-up 스킬·훅 문구·reference §3), `scripts/yt_report/verify.py --mark <폴더>` 로 회차 파일 없이 운영 확인이 된다(181·182 ALL_OK). 사용법 = `report.md` §2-B.
 2. 남의 일(이번 회차와 무관): `docs/gotchas-data-collection.md` 문서 상한 초과(103,892B > 100,808B, `verify_docs.py` FAIL) · `docs/plans/2026-11-09-customers-page_최초지시.md` 다른 세션 미커밋 7줄.
 
 **검증**: `npm run check-all` 통과(vitest 825) · 두 원고 `verify_report_krw`·`verify_translationese` 0건.
