@@ -6,6 +6,8 @@ import { Cell, Legend, Pie, PieChart, ResponsiveContainer, Tooltip } from 'recha
 import { TOOLTIP_CONTENT_STYLE } from '@/components/charts/chartTheme';
 import type { OemSalesTypeSegMonth } from '@/lib/types';
 import { targetYear } from '@/lib/oem/aggregate';
+import { PpTail, YoyTail } from '@/components/charts/YoyTail';
+import { shareDiffPp, unitsYoy } from '@/lib/yoy';
 import { fmtFull, fmtUnits } from './helpers';
 
 interface Props {
@@ -45,57 +47,117 @@ const SEGMENT_COLORS = [
 const TYPE_TOP_N = 5; // 범례 노이즈 방지: TOP5 + Others
 const SEGMENT_TOP_N = 13;
 
-type SliceRow = { name: string; value: number };
+/** prev = 전년(완결 연도) 같은 조각의 대수 — 툴팁 YoY·비중 %p 용. 전년 값이 없으면 생략 */
+type SliceRow = { name: string; value: number; prev?: number };
 
-/** TOP N + 나머지를 'Others'로 합치기 */
-function topNWithOthers(rows: SliceRow[], n: number): SliceRow[] {
+/** TOP N + 나머지를 'Others'로 합치기. Others 의 전년 값 = 전년 합계 − TOP N 의 전년 값 */
+function topNWithOthers(rows: SliceRow[], n: number, prevTotal: number): SliceRow[] {
   if (rows.length <= n) return rows;
   const top = rows.slice(0, n);
   const others = rows.slice(n).reduce((s, r) => s + r.value, 0);
   if (others <= 0) return top;
-  return [...top, { name: 'Others', value: others }];
+  const prevOthers = prevTotal - top.reduce((s, r) => s + (r.prev ?? 0), 0);
+  const prev = prevTotal > 0 ? prevOthers : undefined;
+  return [...top, { name: 'Others', value: others, prev }];
 }
 
-/** Type/Segment 구조 — 직전 완결 연도(targetYear()) 도넛 2개 */
+/** 연도 하나의 key별 합계 */
+function sumYear(
+  rows: OemSalesTypeSegMonth[],
+  year: number,
+  keyOf: (r: OemSalesTypeSegMonth) => string
+): Map<string, number> {
+  const m = new Map<string, number>();
+  for (const r of rows) {
+    if (r.year_month < year * 100 + 1 || r.year_month > year * 100 + 12) continue;
+    m.set(keyOf(r), (m.get(keyOf(r)) ?? 0) + r.sales);
+  }
+  return m;
+}
+
+/** 큰 순 정렬 + 전년 값 붙이기 */
+function toSlices(cur: Map<string, number>, prev: Map<string, number>): SliceRow[] {
+  return [...cur.entries()]
+    .sort((a, b) => b[1] - a[1])
+    .map(([name, value]) => ({ name, value, prev: prev.get(name) }));
+}
+
+/**
+ * Type/Segment 구조 — 직전 완결 연도(targetYear()) 도넛 2개.
+ * 툴팁은 전년(완결 연도) 대비 대수 YoY + 비중 %p — 두 해 모두 12월까지 찬 해라 연 합계끼리 비교.
+ */
 export default function TypeSegmentChart({ typeSegMonth, year }: Props) {
-  const { typeData, segmentData } = useMemo(() => {
+  const { typeData, typePrevTotal, segmentData, segmentPrevTotal } = useMemo(() => {
     const tgt = year ?? targetYear();
-    const yearStart = tgt * 100 + 1;
-    const yearEnd = tgt * 100 + 12;
-    const typeMap = new Map<string, number>();
-    const segMap = new Map<string, number>();
-    for (const r of typeSegMonth) {
-      if (r.year_month < yearStart || r.year_month > yearEnd) continue;
-      typeMap.set(r.vehicle_type, (typeMap.get(r.vehicle_type) ?? 0) + r.sales);
-      segMap.set(r.segment, (segMap.get(r.segment) ?? 0) + r.sales);
-    }
-
+    const byType = (r: OemSalesTypeSegMonth) => r.vehicle_type;
+    const bySeg = (r: OemSalesTypeSegMonth) => r.segment;
+    const prevType = sumYear(typeSegMonth, tgt - 1, byType);
+    const prevTypeTotal = [...prevType.values()].reduce((a, b) => a + b, 0);
     const typeArr = topNWithOthers(
-      [...typeMap.entries()].sort((a, b) => b[1] - a[1]).map(([name, value]) => ({ name, value })),
-      TYPE_TOP_N
+      toSlices(sumYear(typeSegMonth, tgt, byType), prevType),
+      TYPE_TOP_N,
+      prevTypeTotal
     );
-    const segArr = [...segMap.entries()]
-      .sort((a, b) => b[1] - a[1])
-      .slice(0, SEGMENT_TOP_N)
-      .map(([name, value]) => ({ name, value }));
-
-    return { typeData: typeArr, segmentData: segArr };
+    const curSeg = sumYear(typeSegMonth, tgt, bySeg);
+    const prevSeg = sumYear(typeSegMonth, tgt - 1, bySeg);
+    const segArr = toSlices(curSeg, prevSeg).slice(0, SEGMENT_TOP_N);
+    // 전년 비중의 분모 — 올해 조각이 전부 보이면(잘린 게 없으면) 전년 «전체» 합. 그래야 전년엔 있고
+    // 올해 없는 조각이 분모에서 빠져 전년 비중이 부풀지 않는다. TOP N 으로 잘린 묶음은 보이는 조각끼리.
+    const prevSegTotal =
+      curSeg.size <= SEGMENT_TOP_N ? [...prevSeg.values()].reduce((a, b) => a + b, 0) : undefined;
+    return {
+      typeData: typeArr,
+      typePrevTotal: prevTypeTotal,
+      segmentData: segArr,
+      segmentPrevTotal: prevSegTotal,
+    };
   }, [typeSegMonth, year]);
 
   return (
     <div className="grid grid-cols-1 lg:grid-cols-2 gap-4">
-      <ChartCard title="Type별 비중 (TOP5 + Others)" data={typeData} colors={TYPE_COLORS} />
+      <ChartCard
+        title="Type별 비중 (TOP5 + Others)"
+        data={typeData}
+        colors={TYPE_COLORS}
+        prevTotal={typePrevTotal}
+      />
       <ChartCard
         title={`Segment별 비중 (TOP${SEGMENT_TOP_N})`}
         data={segmentData}
         colors={SEGMENT_COLORS}
+        prevTotal={segmentPrevTotal}
       />
     </div>
   );
 }
 
-function ChartCard({ title, data, colors }: { title: string; data: SliceRow[]; colors: string[] }) {
+/** 툴팁 값: `45,210 대 (12.0% · 전년비 ▲2.0%p) · YoY ▲5.3%` — 비중은 같은 조각 묶음 안에서 잰다 */
+function sliceTooltip(slice: SliceRow | undefined, n: number, total: number, prevTotal: number) {
+  const pct = total > 0 ? (n / total) * 100 : 0;
+  const prevPct = slice?.prev != null && prevTotal > 0 ? (slice.prev / prevTotal) * 100 : null;
+  return (
+    <span>
+      {fmtFull(n)} 대 ({pct.toFixed(1)}%
+      <PpTail pp={shareDiffPp(pct, prevPct)} />)
+      <YoyTail pct={unitsYoy(n, slice?.prev)} />
+    </span>
+  );
+}
+
+/** prevTotal = 전년 비중의 분모. 없으면 보이는 조각들의 전년 값 합. */
+function ChartCard({
+  title,
+  data,
+  colors,
+  prevTotal: prevTotalProp,
+}: {
+  title: string;
+  data: SliceRow[];
+  colors: string[];
+  prevTotal?: number;
+}) {
   const total = data.reduce((a, b) => a + b.value, 0);
+  const prevTotal = prevTotalProp ?? data.reduce((a, b) => a + (b.prev ?? 0), 0);
   const h = useChartHeight(220, 300, 360);
   return (
     <div>
@@ -132,9 +194,8 @@ function ChartCard({ title, data, colors }: { title: string; data: SliceRow[]; c
           </Pie>
           <Tooltip
             formatter={(v, name) => {
-              const n = Number(v);
-              const pct = total > 0 ? ((n / total) * 100).toFixed(1) : '0.0';
-              return [`${fmtFull(n)} 대 (${pct}%)`, String(name)];
+              const slice = data.find((d) => d.name === String(name));
+              return [sliceTooltip(slice, Number(v), total, prevTotal), String(name)];
             }}
             contentStyle={TOOLTIP_CONTENT_STYLE}
           />

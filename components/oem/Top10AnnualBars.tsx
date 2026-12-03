@@ -18,6 +18,8 @@ import { GRID_STROKE_OPACITY } from '@/components/oem-companies/common/chartStyl
 import ClickableLegend from '@/components/charts/ClickableLegend';
 import { currentYear } from '@/lib/currentYear';
 import { targetYear } from '@/lib/oem/aggregate';
+import { withYoy } from '@/components/charts/YoyTail';
+import { prevYearComparables, unitsYoy } from '@/lib/yoy';
 import {
   annualByGroup,
   findLatestYm,
@@ -34,10 +36,33 @@ interface Props {
 }
 
 const TOP_N = 10;
+const YOY_SUFFIX = '_yoy'; // 행에 싣는 전년 대비 키 꼬리
+
+/**
+ * 연도('YYYY') → 전년의 「같은 달」 OEM별 합계 — 툴팁 YoY 의 비교 기준(`groups` 만).
+ * 12월까지 찬 해는 전년 연간, 진행 연도(1~N월)는 전년 1~N월만 합한다
+ * (「올해 1~10월 vs 전년 1~12월」 비교 금지 — 2026-12-03 확정 결정). 전년에 그 달이 하나라도
+ * 없으면(데이터 첫해가 중간 달부터 등) null — 공용 `prevYearComparables`.
+ */
+function prevSameSpanByYear(
+  groupMonth: OemSalesGroupMonth[],
+  groups: string[]
+): Map<string, Record<string, number> | null> {
+  const wanted = new Set(groups);
+  const byYm = new Map<number, Record<string, number>>();
+  for (const r of groupMonth) {
+    const rec = byYm.get(r.year_month) ?? {};
+    if (wanted.has(r.oem_group)) rec[r.oem_group] = (rec[r.oem_group] ?? 0) + r.sales;
+    byYm.set(r.year_month, rec); // 그룹 밖 행만 있는 달도 「그 달이 있다」로 남긴다
+  }
+  const points = [...byYm.entries()].map(([ym, values]) => ({ period: String(ym), values }));
+  return prevYearComparables(points).byYear;
+}
 
 /** TOP10 OEM 연간 판매량 그룹 막대 차트 (X=연도, Series=OEM)
  *  - 범례: 판매량 큰 순 왼쪽부터 (Recharts 기본 자동 정렬 무시 위해 명시적 payload 사용)
  *  - 범례 클릭 시 해당 막대 hide 토글
+ *  - 툴팁: 전년 대비 YoY — 진행 연도는 전년 같은 달까지 잘라 비교
  */
 export default function Top10AnnualBars({ groupMonth }: Props) {
   const { chartData, oems, latestMonthCur, tgtYr, curYr } = useMemo(() => {
@@ -50,10 +75,14 @@ export default function Top10AnnualBars({ groupMonth }: Props) {
 
     const annual = annualByGroup(groupMonth);
     const labels = top10.map((g) => shortenOemName(g));
+    const prevByYear = prevSameSpanByYear(groupMonth, top10);
     const data = annualBarYears().map((yr) => {
-      const row: Record<string, number | string> = { year: String(yr) };
+      const row: Record<string, number | string | null> = { year: String(yr) };
+      const prev = prevByYear.get(String(yr));
       top10.forEach((g, i) => {
-        row[labels[i]] = annual.get(g)?.get(yr) ?? 0;
+        const sales = annual.get(g)?.get(yr) ?? 0;
+        row[labels[i]] = sales;
+        row[labels[i] + YOY_SUFFIX] = prev ? unitsYoy(sales, prev[g]) : null;
       });
       return row;
     });
@@ -99,7 +128,11 @@ export default function Top10AnnualBars({ groupMonth }: Props) {
           <XAxis dataKey="year" className="text-sm" />
           <YAxis tickFormatter={(v) => fmtUnits(v)} className="text-sm" width={60} />
           <Tooltip
-            formatter={(v, name) => [fmtFull(Number(v)) + ' 대', String(name)]}
+            formatter={(v, name, item) => {
+              const row = item?.payload as Record<string, number | null> | undefined;
+              const yoy = row?.[String(item?.dataKey) + YOY_SUFFIX];
+              return [withYoy(fmtFull(Number(v)) + ' 대', yoy), String(name)];
+            }}
             itemSorter={(item) => -(item.value as number)}
             cursor={{ fill: 'var(--muted)' }}
             contentStyle={TOOLTIP_CONTENT_STYLE}

@@ -13,6 +13,7 @@ import {
   YAxis,
 } from 'recharts';
 import { TOOLTIP_CONTENT_STYLE_SM } from '@/components/charts/chartTheme';
+import { withYoy } from '@/components/charts/YoyTail';
 import { OEM_COLORS } from '@/components/oem/helpers';
 import {
   Select,
@@ -23,6 +24,7 @@ import {
 } from '@/components/ui/select';
 import { useChartHeight } from '@/lib/useChartHeight';
 import type { FactoryModelMixPoint } from '@/lib/types';
+import { unitsYoy } from '@/lib/yoy';
 import { DATA_LABEL_STYLE, GRID_STROKE_OPACITY, Y_AXIS_PADDED_DOMAIN } from '../common/chartStyle';
 
 /** recharts XAxis tick props (정확한 시그니처) */
@@ -53,6 +55,8 @@ function FactoryTick(props: unknown) {
 interface Props {
   dataByYear: Record<string, FactoryModelMixPoint[]>;
   availableYears: string[];
+  /** 1~12월이 다 있는 완결 연도 — 툴팁 YoY 는 올해·전년이 둘 다 여기 있을 때만. */
+  completeYears: string[];
 }
 
 const OTHERS_KEY = 'Others';
@@ -88,8 +92,39 @@ function buildModelKeys(data: FactoryModelMixPoint[]): string[] {
   return hasOthers ? [...sortedModels, OTHERS_KEY] : sortedModels;
 }
 
+/**
+ * 툴팁 YoY — 공장 코드 → {합계(total)·차종별 YoY %}. `dataByYear[전년]` 과 비교한다.
+ * - 올해·전년이 둘 다 완결 연도(1~12월 다 있음, `completeYears`)일 때만: 이 차트엔 월 정보가 없어
+ *   진행 연도를 전년 같은 달까지 자를 수 없고(확정 결정 2), 전년이 데이터 첫해(중간 달 시작)면
+ *   전년 값이 작게 잡혀 YoY 가 부풀기 때문이다.
+ * - 차종 TOP6 가 해마다 달라 전년에 없는 차종(전년엔 Others 에 묻힌 것)과 Others 자체는 생략한다.
+ */
+function buildYoyByFactory(
+  dataByYear: Record<string, FactoryModelMixPoint[]>,
+  completeYears: string[],
+  year: string
+): Map<string, Record<string, number | null>> {
+  const out = new Map<string, Record<string, number | null>>();
+  const prevYear = String(parseInt(year, 10) - 1);
+  if (!completeYears.includes(year) || !completeYears.includes(prevYear)) return out;
+  const prevByFactory = new Map((dataByYear[prevYear] ?? []).map((p) => [p.factory, p]));
+  for (const d of dataByYear[year] ?? []) {
+    const prev = prevByFactory.get(d.factory);
+    const rec: Record<string, number | null> = { total: unitsYoy(d.total, prev?.total) };
+    for (const [m, v] of Object.entries(d.models)) {
+      if (m !== OTHERS_KEY) rec[m] = unitsYoy(v, prev?.models[m]);
+    }
+    out.set(d.factory, rec);
+  }
+  return out;
+}
+
 /** 모든 해외 공장 × 차종 stacked bar — 공장 코드 + 위치 X축 라벨, 합계 라벨, 연도 드롭다운. */
-export default function HyundaiFactoryModelMixChartInner({ dataByYear, availableYears }: Props) {
+export default function HyundaiFactoryModelMixChartInner({
+  dataByYear,
+  availableYears,
+  completeYears,
+}: Props) {
   const height = useChartHeight(280, 320, 360);
 
   // 기본 선택: 가장 최근 완료 연도(현재 연도 아닌 마지막). availableYears 마지막값 사용.
@@ -116,6 +151,11 @@ export default function HyundaiFactoryModelMixChartInner({ dataByYear, available
     });
     return { modelKeys: keys, chartData: rows };
   }, [dataByYear, selectedYear]);
+
+  const yoyByFactory = useMemo(
+    () => buildYoyByFactory(dataByYear, completeYears, selectedYear),
+    [dataByYear, completeYears, selectedYear]
+  );
 
   // availableYears 내림차순으로 드롭다운 표시 (최신이 위)
   const yearOptions = [...availableYears].reverse();
@@ -173,9 +213,14 @@ export default function HyundaiFactoryModelMixChartInner({ dataByYear, available
             }}
             formatter={(value, name, item) => {
               const v = Number(value ?? 0);
-              const total = Number((item?.payload as { total?: number } | undefined)?.total ?? 0);
+              const p = item?.payload as { total?: number; factory?: string } | undefined;
+              const total = Number(p?.total ?? 0);
               const pct = total > 0 ? (v / total) * 100 : 0;
-              return [`${v.toLocaleString('ko-KR')}대 (${pct.toFixed(1)}%)`, String(name)];
+              const yoy = yoyByFactory.get(p?.factory ?? '')?.[String(item?.dataKey)];
+              return [
+                withYoy(`${v.toLocaleString('ko-KR')}대 (${pct.toFixed(1)}%)`, yoy),
+                String(name),
+              ];
             }}
             itemSorter={(item) => -(item.value as number)}
           />

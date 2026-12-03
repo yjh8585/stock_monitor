@@ -55,6 +55,8 @@ export interface CustomerEarningsPoint {
   origin?: EarningsOrigin;
   /** 그 분기 회사 발표 조정 영업이익(회사 이름 그대로). */
   adjusted?: { metric: string; name: string; value_bn: number }[];
+  /** 연간 보기의 진행 연도(YTD) 행이면 true — `ytdAnnualPoint` 만 싣는다(라벨 문구로 판정하지 않기 위해). */
+  is_ytd?: boolean;
 }
 
 export interface CustomerEarnings {

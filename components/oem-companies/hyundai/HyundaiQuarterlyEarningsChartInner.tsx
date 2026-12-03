@@ -1,5 +1,6 @@
 'use client';
 
+import { useMemo } from 'react';
 import {
   Bar,
   CartesianGrid,
@@ -14,10 +15,12 @@ import {
   YAxis,
 } from 'recharts';
 import { TOOLTIP_CONTENT_STYLE_SM } from '@/components/charts/chartTheme';
+import { withPp, withYoy } from '@/components/charts/YoyTail';
 import { bandDomain } from '@/components/management/stellantis/gapAxis';
 import { useChartHeight } from '@/lib/useChartHeight';
 import type { CustomerEarningsPoint } from '@/lib/customers/types';
 import type { HyundaiQuarterlyEarningsPoint } from '@/lib/types';
+import { shareDiffPp, unitsYoy } from '@/lib/yoy';
 import {
   DATA_LABEL_STYLE,
   fmtMarginLabel,
@@ -58,6 +61,38 @@ function marginValues(
     .filter((v): v is number => v != null && Number.isFinite(v));
 }
 
+type QuarterRow = HyundaiQuarterlyEarningsPoint | CustomerEarningsPoint;
+
+/** 매출 YoY 문턱 — 금액(십억)이라 대수 문턱(10)이 뜻이 없다. 전년 매출이 0 초과면 비교한다. */
+const MIN_PREV_REVENUE = 0;
+
+function revenueOf(r: QuarterRow, key: 'revenue_krw_bn' | 'revenue_bn'): number | null {
+  if (key === 'revenue_krw_bn') return 'revenue_krw_bn' in r ? r.revenue_krw_bn : null;
+  return 'revenue_bn' in r ? r.revenue_bn : null;
+}
+
+/** 툴팁 전년 대비(전년 동분기) — 기간 라벨 → {매출 YoY %, 영업이익률 %p}. */
+function buildYoyByLabel(
+  rows: readonly QuarterRow[],
+  revenueKey: 'revenue_krw_bn' | 'revenue_bn'
+): Map<string, { revenue: number | null; marginPp: number | null }> {
+  const byKey = new Map(rows.map((r) => [`${r.fiscal_year}-${r.fiscal_quarter}`, r]));
+  return new Map(
+    rows.map((r) => {
+      const prev = byKey.get(`${r.fiscal_year - 1}-${r.fiscal_quarter}`);
+      const revenue = unitsYoy(
+        revenueOf(r, revenueKey),
+        prev ? revenueOf(prev, revenueKey) : null,
+        MIN_PREV_REVENUE
+      );
+      return [
+        r.period_label,
+        { revenue, marginPp: shareDiffPp(r.operating_margin_pct, prev?.operating_margin_pct) },
+      ];
+    })
+  );
+}
+
 /** 분기 매출 + 영업이익률 듀얼 축 ComposedChart.
  *  bar: revenueKey (왼쪽 Y축, 십억 단위 → 통화별 표기는 revenueFormat)
  *  line: operating_margin_pct (오른쪽 Y축, %)
@@ -76,6 +111,7 @@ export default function HyundaiQuarterlyEarningsChartInner({
   const rows: readonly (HyundaiQuarterlyEarningsPoint | CustomerEarningsPoint)[] = data;
   const height = useChartHeight(260, 300, 340);
   const { isHidden, legendProps } = useHiddenSeries();
+  const yoyByLabel = useMemo(() => buildYoyByLabel(rows, revenueKey), [rows, revenueKey]);
 
   return (
     <ResponsiveContainer width="100%" height={height}>
@@ -114,11 +150,15 @@ export default function HyundaiQuarterlyEarningsChartInner({
         <Tooltip
           cursor={{ fill: 'var(--muted)' }}
           contentStyle={TOOLTIP_CONTENT_STYLE_SM}
-          formatter={(value, name) => {
+          formatter={(value, name, item) => {
             if (value == null) return ['—', String(name)];
             const v = Number(value);
-            if (name === '매출') return [fmt.tooltip(v), '매출'];
-            if (name === '영업이익률') return [`${v.toFixed(2)}%`, '영업이익률'];
+            const label = (item?.payload as { period_label?: string } | undefined)?.period_label;
+            const yoy = yoyByLabel.get(label ?? '');
+            if (name === '매출') return [withYoy(fmt.tooltip(v), yoy?.revenue), '매출'];
+            if (name === '영업이익률') {
+              return [withPp(`${v.toFixed(2)}%`, yoy?.marginPp), '영업이익률'];
+            }
             return [`${v.toLocaleString('ko-KR')}`, String(name)];
           }}
         />

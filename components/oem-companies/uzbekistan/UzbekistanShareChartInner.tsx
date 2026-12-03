@@ -13,8 +13,10 @@ import {
   YAxis,
 } from 'recharts';
 import { TOOLTIP_CONTENT_STYLE_SM } from '@/components/charts/chartTheme';
+import { withPp } from '@/components/charts/YoyTail';
 import { OEM_COLORS } from '@/components/oem/helpers';
 import { useChartHeight } from '@/lib/useChartHeight';
+import { shareDiffPp } from '@/lib/yoy';
 import type { UzbekistanShareRow } from '@/lib/oem-companies/uzbekistan/source';
 import { GRID_STROKE_OPACITY } from '../common/chartStyle';
 import { useHiddenSeries } from '../common/useHiddenSeries';
@@ -29,6 +31,21 @@ function sortByLatest(data: UzbekistanShareRow[]): string[] {
   return Object.keys(last).sort((a, b) => (last[b] ?? 0) - (last[a] ?? 0));
 }
 
+/**
+ * 기간 라벨 → 시리즈별 전년비(%p). lib 가 실어 준 전년 «같은 기간» 비중(`prev_shares`)과의 단순 차이.
+ * 진행 연도(YTD)는 전년 같은 달까지의 비중과 견주고, 같은 기간으로 못 자른 해는 `prev_shares` 가
+ * 없어 꼬리를 생략한다. 전년에 없던 시리즈도 null(꼬리 생략).
+ */
+function buildPpByLabel(data: UzbekistanShareRow[]): Map<string, Record<string, number | null>> {
+  const out = new Map<string, Record<string, number | null>>();
+  for (const d of data) {
+    const pp: Record<string, number | null> = {};
+    for (const [k, v] of Object.entries(d.shares)) pp[k] = shareDiffPp(v, d.prev_shares?.[k]);
+    out.set(d.period_label, pp);
+  }
+  return out;
+}
+
 function fmtPct(v: unknown): string {
   if (v == null) return '';
   const n = Number(v);
@@ -39,14 +56,14 @@ function fmtPct(v: unknown): string {
 export default function UzbekistanShareChartInner({ data }: Props) {
   const height = useChartHeight(240, 280, 320);
   const { isHidden, legendProps } = useHiddenSeries();
-  const { keys, chartData } = useMemo(() => {
+  const { keys, chartData, ppByLabel } = useMemo(() => {
     const k = sortByLatest(data);
     const rows = data.map((d) => ({
       period_label: d.period_label,
       total: d.total,
       ...Object.fromEntries(k.map((kk) => [kk, d.shares[kk] ?? 0])),
     }));
-    return { keys: k, chartData: rows };
+    return { keys: k, chartData: rows, ppByLabel: buildPpByLabel(data) };
   }, [data]);
 
   return (
@@ -63,7 +80,11 @@ export default function UzbekistanShareChartInner({ data }: Props) {
         <Tooltip
           cursor={{ fill: 'var(--muted)' }}
           contentStyle={TOOLTIP_CONTENT_STYLE_SM}
-          formatter={(value, name) => [`${Number(value ?? 0).toFixed(1)}%`, String(name)]}
+          formatter={(value, name, item) => {
+            const label = (item?.payload as { period_label?: string } | undefined)?.period_label;
+            const pp = label ? ppByLabel.get(label)?.[String(item?.dataKey)] : null;
+            return [withPp(`${Number(value ?? 0).toFixed(1)}%`, pp), String(name)];
+          }}
           itemSorter={(item) => -(item.value as number)}
         />
         <Legend

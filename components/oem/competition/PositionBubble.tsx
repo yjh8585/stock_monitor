@@ -26,6 +26,7 @@ import {
 import { useState } from 'react';
 import { TOOLTIP_CONTENT_STYLE } from '@/components/charts/chartTheme';
 import { LegendRow } from '@/components/charts/ChartLegend';
+import { YoyTail } from '@/components/charts/YoyTail';
 import { GRID_STROKE_OPACITY } from '@/components/oem-companies/common/chartStyle';
 import { fmtFull, fmtUnits } from '@/components/oem/helpers';
 import { useChartHeight } from '@/lib/useChartHeight';
@@ -34,12 +35,10 @@ import {
   basisPeriodLabel,
   ChartCard,
   EmptyChart,
-  fmtPct,
   modelRows,
   rivalColor,
   SegmentedToggle,
   displayModel,
-  SIGNAL_COLORS,
   TARGET_COLOR,
   usePeriodBasis,
 } from './shared';
@@ -385,25 +384,16 @@ function BubbleTooltip({
 }) {
   if (!active || !payload || payload.length === 0) return null;
   const p = payload[0].payload;
-  /**
-   * 증감 색은 신호등 팔레트를 그대로 쓴다. 같은 페이지의 순위 막대(CompetitorRankChart)·
-   * 점유율 덤벨(ShareDumbbell)이 이미 SIGNAL_COLORS 를 쓰므로, 여기만 Tailwind `text-red-500`
-   * 을 쓰면 "감소"가 한 화면에서 서로 다른 빨강 두 개로 보인다.
-   */
-  const yoyColor =
-    p.yoy > 0 ? SIGNAL_COLORS.GREEN : p.yoy < 0 ? SIGNAL_COLORS.RED : 'var(--muted-foreground)';
+  // 판매 증감률은 OEM 차트 공용 형식(`45,210대 · YoY ▲5.3%`, ▲빨강 ▼파랑)으로 판매량 뒤에 붙인다
+  // (2026-12-03 사용자 결정 — 툴팁 YoY 는 전 OEM 차트가 같은 부품·색을 쓴다).
   return (
     <div className="rounded-md p-2" style={TOOLTIP_CONTENT_STYLE}>
       <div className="font-semibold mb-1">
         {p.fullName}
         {p.isTarget && <span className="ml-1 text-xs text-muted-foreground">대상</span>}
       </div>
-      <div>판매량 {fmtFull(p.sales)}대</div>
       <div>
-        판매 증감률{' '}
-        <span className="font-semibold" style={{ color: yoyColor }}>
-          {fmtPct(p.yoy)}
-        </span>
+        판매량 {fmtFull(p.sales)}대<YoyTail pct={p.yoy} />
       </div>
       <div>경쟁군 내 점유율 {p.share.toFixed(1)}%</div>
     </div>

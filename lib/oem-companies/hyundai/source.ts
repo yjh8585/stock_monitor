@@ -60,6 +60,7 @@ import {
   attachPowertrains,
   listAllRegions,
   listFactoryCodes,
+  listFactoryModelMixCompleteYears,
   listFactoryModelMixYears,
   listRegionsForFactory,
   listRetailYears,
@@ -208,6 +209,8 @@ export interface HyundaiPageData {
   factoryModelMixByYear: Record<string, FactoryModelMixPoint[]>;
   /** 공장별 차종 mix 가용 연도 (드롭다운 옵션). 오름차순. */
   factoryModelMixYears: string[];
+  /** 그중 1~12월이 다 있는 완결 연도 — 툴팁 YoY 는 완결 연도끼리만 비교한다. */
+  factoryModelMixCompleteYears: string[];
   /** PC/RV/Genesis/CV/Other 분류 mix (월/연 토글) */
   monthlyVehicleTypeMix: HyundaiVehicleTypeMixPoint[];
   annualVehicleTypeMix: HyundaiVehicleTypeMixPoint[];
@@ -343,6 +346,7 @@ export async function getHyundaiData(): Promise<HyundaiPageData> {
     factoryCodes,
     factoryModelMixByYear,
     factoryModelMixYears: factoryYears,
+    factoryModelMixCompleteYears: listFactoryModelMixCompleteYears(withPt),
     monthlyVehicleTypeMix: aggregateHyundaiVehicleTypeMix(withPt),
     annualVehicleTypeMix: aggregateHyundaiVehicleTypeMixAnnual(withPt),
     monthlyDomesticSeries: aggregateMonthlySeries(withPt, 'domestic'),

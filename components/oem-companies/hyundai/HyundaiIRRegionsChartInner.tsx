@@ -14,9 +14,17 @@ import {
   YAxis,
 } from 'recharts';
 import { TOOLTIP_CONTENT_STYLE } from '@/components/charts/chartTheme';
+import { YoyTail } from '@/components/charts/YoyTail';
 import { OEM_COLORS } from '@/components/oem/helpers';
+import { currentYear } from '@/lib/currentYear';
+import {
+  prevSumsByPeriod,
+  sumsWithPrevYearSamePeriods,
+  type PeriodSums,
+} from '@/lib/oem-companies/hyundai/aggregate';
 import { useChartHeight } from '@/lib/useChartHeight';
 import type { HyundaiExportRegionPoint, HyundaiQuarterlyRegionPoint } from '@/lib/types';
+import { unitsYoy } from '@/lib/yoy';
 import { DATA_LABEL_STYLE, GRID_STROKE_OPACITY, Y_AXIS_PADDED_DOMAIN } from '../common/chartStyle';
 import { useHiddenSeries } from '../common/useHiddenSeries';
 
@@ -94,6 +102,58 @@ function buildChart(data: HyundaiExportRegionPoint[] | HyundaiQuarterlyRegionPoi
   return { regions, chartData };
 }
 
+/** 분기 값(천대)의 YoY 문턱 — 전년 10대(0.01천대) 미만이면 생략(대 단위 문턱 10 과 같은 뜻). */
+const MIN_PREV_K_UNITS = 0.01;
+
+type YoyRecord = Record<string, number | null>;
+
+function yoyRecord(cur: PeriodSums, prev: PeriodSums | undefined, minPrev?: number): YoyRecord {
+  const rec: YoyRecord = { total: unitsYoy(cur.total, prev?.total, minPrev) };
+  for (const [r, v] of Object.entries(cur.parts)) rec[r] = unitsYoy(v, prev?.parts[r], minPrev);
+  return rec;
+}
+
+const toSums = (p: HyundaiExportRegionPoint | HyundaiQuarterlyRegionPoint) => ({
+  period: p.period,
+  total: p.total,
+  parts: p.regions,
+});
+
+/** 연간(ir-summary) 툴팁 YoY. 완결 연도(올해보다 앞선 해) = 전년 연간 그대로 — 분기 IR 이 그해
+ *  중간부터 시작했어도(분기 자료 첫해) 연간 IR 끼리는 비교할 수 있다.
+ *  진행 연도(올해 이상 또는 `is_ytd`)는 분기 IR 로 전년 같은 분기까지 잘라 비교하고,
+ *  분기로 못 자르는 지역(연간·분기 지역 이름이 다르다 — 북미/미국 등)과 그 해 전체가 안 되면 생략한다. */
+function buildAnnualYoy(
+  annual: HyundaiExportRegionPoint[],
+  quarterly: HyundaiQuarterlyRegionPoint[]
+): Map<string, YoyRecord> {
+  const prevs = prevSumsByPeriod(annual.map(toSums));
+  const sameQuarters = sumsWithPrevYearSamePeriods(quarterly.map(toSums));
+  const out = new Map<string, YoyRecord>();
+  for (const d of annual) {
+    const y = d.period.slice(0, 4);
+    const inProgress = d.is_ytd === true || Number(y) >= currentYear();
+    if (!inProgress) {
+      out.set(d.period_label, yoyRecord(toSums(d), prevs.get(d.period)));
+      continue;
+    }
+    const q = sameQuarters.get(y);
+    if (q) out.set(d.period_label, yoyRecord(q.cur, q.prev, MIN_PREV_K_UNITS));
+  }
+  return out;
+}
+
+/** 분기 툴팁 YoY — 전년 동분기(천대). */
+function buildQuarterlyYoy(quarterly: HyundaiQuarterlyRegionPoint[]): Map<string, YoyRecord> {
+  const prevs = prevSumsByPeriod(quarterly.map(toSums));
+  return new Map(
+    quarterly.map((d) => [
+      d.period_label,
+      yoyRecord(toSums(d), prevs.get(d.period), MIN_PREV_K_UNITS),
+    ])
+  );
+}
+
 /** 지역별 판매량 (IR, 도매 기준) — 연간/분기 토글 + 시리즈 hide/show + 합계 라벨. */
 export default function HyundaiIRRegionsChartInner({ annual, quarterly }: Props) {
   const [mode, setMode] = useState<ViewMode>('annual');
@@ -103,6 +163,11 @@ export default function HyundaiIRRegionsChartInner({ annual, quarterly }: Props)
   const isAnnual = mode === 'annual';
   const { regions, chartData } = useMemo(
     () => buildChart(isAnnual ? annual : quarterly),
+    [isAnnual, annual, quarterly]
+  );
+
+  const yoyByLabel = useMemo(
+    () => (isAnnual ? buildAnnualYoy(annual, quarterly) : buildQuarterlyYoy(quarterly)),
     [isAnnual, annual, quarterly]
   );
 
@@ -171,10 +236,16 @@ export default function HyundaiIRRegionsChartInner({ annual, quarterly }: Props)
             contentStyle={TOOLTIP_CONTENT_STYLE}
             formatter={(value, name, item) => {
               const v = Number(value ?? 0);
-              const total = Number((item?.payload as { total?: number } | undefined)?.total ?? 0);
+              const p = item?.payload as ChartRow | undefined;
+              const total = Number(p?.total ?? 0);
               const pct = total > 0 ? (v / total) * 100 : 0;
+              const yoy = yoyByLabel.get(p?.period_label ?? '')?.[String(item?.dataKey)];
               return [
-                `${v.toLocaleString('ko-KR')}${unitLabel} (${pct.toFixed(1)}%)`,
+                <span key="v">
+                  {v.toLocaleString('ko-KR')}
+                  {unitLabel} ({pct.toFixed(1)}%)
+                  <YoyTail pct={yoy} />
+                </span>,
                 String(name),
               ];
             }}

@@ -13,6 +13,7 @@ import {
   YAxis,
 } from 'recharts';
 import { TOOLTIP_CONTENT_STYLE_SM } from '@/components/charts/chartTheme';
+import { withYoy } from '@/components/charts/YoyTail';
 import { useChartHeight } from '@/lib/useChartHeight';
 import type { UzbekistanBrandSeriesPoint } from '@/lib/oem-companies/uzbekistan/source';
 import { DATA_LABEL_STYLE, GRID_STROKE_OPACITY } from '../common/chartStyle';
@@ -100,9 +101,13 @@ export default function UzbekistanBrandSeriesChartInner({
         <Tooltip
           cursor={{ fill: 'var(--muted)' }}
           contentStyle={TOOLTIP_CONTENT_STYLE_SM}
-          formatter={(value, name) => {
-            if (name === 'YoY') return [fmtYoy(value), 'YoY'];
-            return [`${Number(value ?? 0).toLocaleString('ko-KR')} ${unitLabel}`, '생산'];
+          // 전년 대비는 생산 줄 꼬리로 붙인다(OEM 공용 형식) — YoY 선은 tooltipType="none" 으로 툴팁에서 빼 중복을 없앤다.
+          formatter={(value, _name, item) => {
+            const yoy = (item?.payload as UzbekistanBrandSeriesPoint | undefined)?.yoy_pct;
+            return [
+              withYoy(`${Number(value ?? 0).toLocaleString('ko-KR')} ${unitLabel}`, yoy),
+              '생산',
+            ];
           }}
         />
         <Legend
@@ -132,6 +137,7 @@ export default function UzbekistanBrandSeriesChartInner({
           type="monotone"
           dataKey="yoy_pct"
           name="YoY"
+          tooltipType="none"
           stroke="#dc2626"
           strokeWidth={2}
           dot={{ r: 3, fill: '#dc2626' }}

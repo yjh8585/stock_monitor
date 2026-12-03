@@ -12,8 +12,11 @@ import {
   YAxis,
 } from 'recharts';
 import { TOOLTIP_CONTENT_STYLE } from '@/components/charts/chartTheme';
+import { PpTail, YoyTail } from '@/components/charts/YoyTail';
+import { prevSumsByPeriod } from '@/lib/oem-companies/hyundai/aggregate';
 import { useChartHeight } from '@/lib/useChartHeight';
 import type { HyundaiVehicleType, HyundaiVehicleTypeMixPoint } from '@/lib/types';
+import { shareDiffPp, unitsYoy } from '@/lib/yoy';
 import { GRID_STROKE_OPACITY } from '../common/chartStyle';
 import { useHiddenSeries } from '../common/useHiddenSeries';
 
@@ -54,12 +57,51 @@ function sortVtypesByTotal(data: HyundaiVehicleTypeMixPoint[]): HyundaiVehicleTy
   return ALL_VTYPES.slice().sort((a, b) => (totals.get(b) ?? 0) - (totals.get(a) ?? 0));
 }
 
+/** 툴팁 전년 대비 한 칸 — 대수 YoY % · 비중 %p. */
+interface TypeYoy {
+  units: number | null;
+  sharePp: number | null;
+}
+
+function toSums(p: HyundaiVehicleTypeMixPoint) {
+  const parts: Record<string, number> = {};
+  for (const t of ALL_VTYPES) parts[t] = p[t];
+  return { period: p.period, total: p.total, parts };
+}
+
+/** 툴팁 전년 대비 — 기간 라벨 → type별 {대수 YoY, 비중 %p}.
+ *  월간 = 전년 동월, 연간 = 월별로 전년 같은 달까지 잘라 비교(연간 점엔 YTD 표시가 없어 진행 연도도 자른다). */
+function buildYoyByLabel(
+  data: HyundaiVehicleTypeMixPoint[],
+  monthly: HyundaiVehicleTypeMixPoint[],
+  isAnnual: boolean
+): Map<string, Partial<Record<HyundaiVehicleType, TypeYoy>>> {
+  const prevs = prevSumsByPeriod(data.map(toSums), isAnnual ? monthly.map(toSums) : undefined);
+  const out = new Map<string, Partial<Record<HyundaiVehicleType, TypeYoy>>>();
+  for (const d of data) {
+    const prev = prevs.get(d.period);
+    const rec: Partial<Record<HyundaiVehicleType, TypeYoy>> = {};
+    for (const t of ALL_VTYPES) {
+      const curShare = d.total > 0 ? (d[t] / d.total) * 100 : null;
+      const prevShare = prev && prev.total > 0 ? ((prev.parts[t] ?? 0) / prev.total) * 100 : null;
+      rec[t] = { units: unitsYoy(d[t], prev?.parts[t]), sharePp: shareDiffPp(curShare, prevShare) };
+    }
+    out.set(d.period_label, rec);
+  }
+  return out;
+}
+
 export default function HyundaiVehicleTypeMixChartInner({ monthly, annual }: Props) {
   const [mode, setMode] = useState<ViewMode>('year');
   const height = useChartHeight(240, 280, 320);
   const { isHidden, legendProps } = useHiddenSeries();
 
   const data = mode === 'year' ? annual : monthly;
+
+  const yoyByLabel = useMemo(
+    () => buildYoyByLabel(data, monthly, mode === 'year'),
+    [data, monthly, mode]
+  );
 
   /** 각 type 비중(%)으로 미리 변환 + 합계 큰 순 ordering. */
   const { chartData, vtypeOrder } = useMemo(() => {
@@ -139,10 +181,18 @@ export default function HyundaiVehicleTypeMixChartInner({ monthly, annual }: Pro
             formatter={(value, name, item) => {
               const pct = Number(value ?? 0);
               const key = String(name) as HyundaiVehicleType;
-              const units =
-                (item?.payload as Record<string, number> | undefined)?.[`${key}_units`] ?? 0;
+              const payload = item?.payload as Record<string, number | string> | undefined;
+              const units = Number(payload?.[`${key}_units`] ?? 0);
               const label = VTYPE_LABELS[key] ?? key;
-              return [`${units.toLocaleString('ko-KR')}대 (${pct.toFixed(1)}%)`, label];
+              const yoy = yoyByLabel.get(String(payload?.period_label ?? ''))?.[key];
+              return [
+                <span key="v">
+                  {units.toLocaleString('ko-KR')}대 ({pct.toFixed(1)}%
+                  <PpTail pp={yoy?.sharePp} />)
+                  <YoyTail pct={yoy?.units} />
+                </span>,
+                label,
+              ];
             }}
             itemSorter={(item) => -(item.value as number)}
           />

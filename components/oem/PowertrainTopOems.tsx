@@ -16,6 +16,8 @@ import { TOOLTIP_CONTENT_STYLE } from '@/components/charts/chartTheme';
 import type { OemSalesGroupPtMonth, PowerTrain } from '@/lib/types';
 import { DATA_LABEL_STYLE } from '@/components/oem-companies/common/chartStyle';
 import { targetYear } from '@/lib/oem/aggregate';
+import { withYoy } from '@/components/charts/YoyTail';
+import { unitsYoy } from '@/lib/yoy';
 import { fmtFull, fmtUnits, shortenOemName, OEM_COLORS, PT_COLORS, PT_ORDER } from './helpers';
 
 interface Props {
@@ -35,9 +37,14 @@ export default function PowertrainTopOems({ groupPtMonth }: Props) {
     const yearStart = tgt * 100 + 1;
     const yearEnd = tgt * 100 + 12;
     const sumByGroup = new Map<string, number>();
+    // 툴팁 YoY 용 전년(완결 연도) 합계 — 두 해 모두 12월까지 찬 해라 연 합계끼리 비교한다
+    const prevByGroup = new Map<string, number>();
     let allSum = 0;
     for (const r of groupPtMonth) {
       if (r.powertrain !== active) continue;
+      if (r.year_month >= yearStart - 100 && r.year_month <= yearEnd - 100) {
+        prevByGroup.set(r.oem_group, (prevByGroup.get(r.oem_group) ?? 0) + r.sales);
+      }
       if (r.year_month < yearStart || r.year_month > yearEnd) continue;
       sumByGroup.set(r.oem_group, (sumByGroup.get(r.oem_group) ?? 0) + r.sales);
       allSum += r.sales;
@@ -48,6 +55,7 @@ export default function PowertrainTopOems({ groupPtMonth }: Props) {
       .map(([rawName, sales], i) => ({
         name: shortenOemName(rawName),
         sales,
+        yoy: unitsYoy(sales, prevByGroup.get(rawName)),
         color: OEM_COLORS[i % OEM_COLORS.length],
       }));
     return { data: rows, total: allSum };
@@ -107,10 +115,11 @@ export default function PowertrainTopOems({ groupPtMonth }: Props) {
               interval={0}
             />
             <Tooltip
-              formatter={(v) => {
+              formatter={(v, _name, item) => {
                 const n = Number(v);
                 const pct = total > 0 ? ((n / total) * 100).toFixed(1) : '0.0';
-                return [`${fmtFull(n)} 대 (${pct}%)`, '판매량'];
+                const yoy = (item?.payload as { yoy?: number | null } | undefined)?.yoy;
+                return [withYoy(`${fmtFull(n)} 대 (${pct}%)`, yoy), '판매량'];
               }}
               cursor={{ fill: 'var(--muted)' }}
               contentStyle={TOOLTIP_CONTENT_STYLE}

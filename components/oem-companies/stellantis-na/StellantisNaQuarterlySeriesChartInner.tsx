@@ -13,7 +13,9 @@ import {
   YAxis,
 } from 'recharts';
 import { TOOLTIP_CONTENT_STYLE } from '@/components/charts/chartTheme';
+import { withYoy } from '@/components/charts/YoyTail';
 import { useChartHeight } from '@/lib/useChartHeight';
+import { prevYearComparables, unitsYoy } from '@/lib/yoy';
 import type { StellantisNaBrandStackPoint } from '@/lib/types';
 import { DATA_LABEL_STYLE, GRID_STROKE_OPACITY, Y_AXIS_PADDED_DOMAIN } from '../common/chartStyle';
 import { useHiddenSeries } from '../common/useHiddenSeries';
@@ -54,15 +56,31 @@ export default function StellantisNaQuarterlySeriesChartInner({ quarterly, annua
 
   const data = mode === 'year' ? annual : quarterly;
 
+  // 전년 비교값 — 분기: 전년 동분기 · 연: 전년 같은 분기까지
+  // (연간 라벨에 YTD 표시가 없어 진행 연도가 전년 4분기 전체와 견줘지지 않게 분기로 자른다)
+  const cmp = useMemo(
+    () =>
+      prevYearComparables(
+        quarterly.map((p) => ({ period: p.period, values: { ...p.brands, total: p.total } }))
+      ),
+    [quarterly]
+  );
+
   const { brands, chartData } = useMemo(() => {
     const sorted = sortBrandsByTotal(data);
-    const rows = data.map((d) => ({
-      period_label: d.period_label,
-      total: d.total,
-      ...d.brands,
-    }));
+    const rows = data.map((d) => {
+      const prev = mode === 'year' ? cmp.byYear.get(d.period.slice(0, 4)) : cmp.bySub.get(d.period);
+      return {
+        period_label: d.period_label,
+        total: d.total,
+        ...d.brands,
+        yoy: Object.fromEntries(
+          sorted.map((b) => [b, unitsYoy(d.brands[b] ?? 0, prev?.[b])])
+        ) as Record<string, number | null>,
+      };
+    });
     return { brands: sorted, chartData: rows };
-  }, [data]);
+  }, [data, mode, cmp]);
 
   return (
     <div>
@@ -125,9 +143,16 @@ export default function StellantisNaQuarterlySeriesChartInner({ quarterly, annua
             contentStyle={TOOLTIP_CONTENT_STYLE}
             formatter={(value, name, item) => {
               const v = Number(value ?? 0);
-              const total = Number((item?.payload as { total?: number } | undefined)?.total ?? 0);
+              const row = item?.payload as
+                | { total?: number; yoy?: Record<string, number | null> }
+                | undefined;
+              const total = Number(row?.total ?? 0);
               const pct = total > 0 ? (v / total) * 100 : 0;
-              return [`${v.toLocaleString('ko-KR')}대 (${pct.toFixed(1)}%)`, String(name)];
+              const yoy = row?.yoy?.[String(item?.dataKey)];
+              return [
+                withYoy(`${v.toLocaleString('ko-KR')}대 (${pct.toFixed(1)}%)`, yoy),
+                String(name),
+              ];
             }}
             itemSorter={(item) => -(item.value as number)}
           />

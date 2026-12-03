@@ -14,8 +14,10 @@ import {
   YAxis,
 } from 'recharts';
 import { TOOLTIP_CONTENT_STYLE } from '@/components/charts/chartTheme';
+import { withYoy, YoyValue } from '@/components/charts/YoyTail';
 import { OEM_COLORS } from '@/components/oem/helpers';
 import { useChartHeight } from '@/lib/useChartHeight';
+import { unitsYoy } from '@/lib/yoy';
 import type { UzbekistanProductionYearPoint } from '@/lib/oem-companies/uzbekistan/source';
 import {
   DATA_LABEL_STYLE,
@@ -95,6 +97,10 @@ export default function UzbekistanProductionYearChartInner({
         __anchor: TOTAL_LABEL_ANCHOR,
         __labelTotal: visibleCur,
         __yoy: yoy,
+        // 계열별 툴팁 YoY — lib 가 만든 전년 같은 기간 값(만년=전년 만년, YTD=전년 1~N월).
+        __seriesYoy: Object.fromEntries(
+          names.map((n) => [n, d.prev ? unitsYoy(d.brands[n], d.prev[n]) : null])
+        ),
       };
     });
     return { brands: names, chartData: rows };
@@ -150,11 +156,18 @@ export default function UzbekistanProductionYearChartInner({
           cursor={{ fill: 'var(--muted)' }}
           contentStyle={TOOLTIP_CONTENT_STYLE}
           formatter={(value, name, item) => {
-            if (name === 'YoY') return [fmtYoyLabel(value) || '—', 'YoY'];
+            if (name === 'YoY') return [<YoyValue key="yoy" pct={value} />, 'YoY'];
             const v = Number(value ?? 0);
-            const total = Number((item?.payload as { total?: number } | undefined)?.total ?? 0);
+            const p = item?.payload as
+              | { total?: number; __seriesYoy?: Record<string, number | null> }
+              | undefined;
+            const total = Number(p?.total ?? 0);
             const pct = total > 0 ? (v / total) * 100 : 0;
-            return [`${v.toLocaleString('ko-KR')}대 (${pct.toFixed(1)}%)`, String(name)];
+            const yoy = p?.__seriesYoy?.[String(item?.dataKey)];
+            return [
+              withYoy(`${v.toLocaleString('ko-KR')}대 (${pct.toFixed(1)}%)`, yoy),
+              String(name),
+            ];
           }}
           itemSorter={(item) => -(item.value as number)}
         />

@@ -12,7 +12,9 @@ import {
   YAxis,
 } from 'recharts';
 import { TOOLTIP_CONTENT_STYLE } from '@/components/charts/chartTheme';
+import { withPp } from '@/components/charts/YoyTail';
 import { useChartHeight } from '@/lib/useChartHeight';
+import { prevYearKey, shareDiffPp } from '@/lib/yoy';
 import type { CompanyPtMixPoint } from '@/lib/types';
 import { GRID_STROKE_OPACITY } from './chartStyle';
 import { useHiddenSeries } from './useHiddenSeries';
@@ -50,11 +52,55 @@ interface ChartRow {
   FCEV: number;
   Multi: number;
   Unknown: number;
+  /** PT별 전년비(%p) — 툴팁 꼬리용. 비교할 전년 값이 없으면 null. */
+  pp: Partial<Record<PtKey, number | null>>;
 }
 
-/** CompanyPtMixPoint[] → 비중(%) 매핑. total=0 행은 0%. */
-function toPctRows(points: CompanyPtMixPoint[]): ChartRow[] {
+type PtKey = (typeof PT_SERIES)[number]['key'];
+
+/** PT 판매량의 비중(%). 합계가 0 이면 null. */
+function sharePct(p: Pick<CompanyPtMixPoint, PtKey | 'total'>, key: PtKey): number | null {
+  return p.total > 0 ? (p[key] / p.total) * 100 : null;
+}
+
+/**
+ * 전년 비교 기준점(PT별 대수 + 합계).
+ * - 월간: 전년 동월 점.
+ * - 연간: 그 해에 있는 달만 전년에서 골라 합한다 — 진행 연도(1~10월)를 전년 1~12월과 견주지 않기 위해.
+ *   전년에 빠진 달이 하나라도 있으면 같은 기간 비교가 안 되므로 null.
+ * 월 기간 키는 'YYYY-MM'(현대·기아·KG)·'YYYYMM'(중국) 두 형식이라 연도 접두로 고른다.
+ */
+function prevBase(
+  p: CompanyPtMixPoint,
+  mode: ViewMode,
+  monthly: CompanyPtMixPoint[],
+  monthlyByPeriod: Map<string, CompanyPtMixPoint>
+): Pick<CompanyPtMixPoint, PtKey | 'total'> | null {
+  if (mode === 'month') {
+    const key = prevYearKey(p.period);
+    return key ? (monthlyByPeriod.get(key) ?? null) : null;
+  }
+  const months = monthly.filter((m) => m.period.startsWith(p.period));
+  if (months.length === 0) return null;
+  const sum = { ICE: 0, HV: 0, PHEV: 0, EV: 0, FCEV: 0, Multi: 0, Unknown: 0, total: 0 };
+  for (const m of months) {
+    const key = prevYearKey(m.period);
+    const prev = key ? monthlyByPeriod.get(key) : undefined;
+    if (!prev) return null;
+    for (const k of Object.keys(sum) as (PtKey | 'total')[]) sum[k] += prev[k];
+  }
+  return sum;
+}
+
+/** CompanyPtMixPoint[] → 비중(%) 매핑 + 전년비(%p). total=0 행은 0%. */
+function toPctRows(
+  points: CompanyPtMixPoint[],
+  mode: ViewMode,
+  monthly: CompanyPtMixPoint[]
+): ChartRow[] {
+  const monthlyByPeriod = new Map(monthly.map((m) => [m.period, m]));
   return points.map((p) => {
+    const base = prevBase(p, mode, monthly, monthlyByPeriod);
     const row: ChartRow = {
       period_label: p.period_label,
       total: p.total,
@@ -65,16 +111,16 @@ function toPctRows(points: CompanyPtMixPoint[]): ChartRow[] {
       FCEV: 0,
       Multi: 0,
       Unknown: 0,
+      pp: {},
     };
-    if (p.total <= 0) return row;
     for (const { key } of PT_SERIES) {
-      row[key] = (p[key] / p.total) * 100;
+      const cur = sharePct(p, key);
+      row[key] = cur ?? 0;
+      row.pp[key] = shareDiffPp(cur, base ? sharePct(base, key) : null);
     }
     return row;
   });
 }
-
-type PtKey = (typeof PT_SERIES)[number]['key'];
 
 /** 합계 큰 PT 우선 — Legend/stack 모두 같은 순서 (#5). */
 function sortPtByTotal(rows: CompanyPtMixPoint[]): PtKey[] {
@@ -94,7 +140,7 @@ export default function CompanyPowertrainMixChartInner({ monthly, annual }: Prop
   const { isHidden, legendProps } = useHiddenSeries();
 
   const data = useMemo<ChartRow[]>(
-    () => toPctRows(mode === 'year' ? annual : monthly),
+    () => toPctRows(mode === 'year' ? annual : monthly, mode, monthly),
     [mode, monthly, annual]
   );
   const ptOrder = useMemo(
@@ -167,7 +213,11 @@ export default function CompanyPowertrainMixChartInner({ monthly, annual }: Prop
             width={60}
           />
           <Tooltip
-            formatter={(v, name) => [`${Number(v).toFixed(1)}%`, String(name)]}
+            formatter={(v, name, item) => {
+              const row = item?.payload as ChartRow | undefined;
+              const pp = row?.pp[String(item?.dataKey) as PtKey];
+              return [withPp(`${Number(v).toFixed(1)}%`, pp), String(name)];
+            }}
             itemSorter={(item) => -(item.value as number)}
             contentStyle={TOOLTIP_CONTENT_STYLE}
           />

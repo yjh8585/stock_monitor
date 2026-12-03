@@ -14,11 +14,15 @@ import {
 import { TOOLTIP_CONTENT_STYLE } from '@/components/charts/chartTheme';
 import { useChartHeight } from '@/lib/useChartHeight';
 import { DATA_LABEL_STYLE } from '@/components/oem-companies/common/chartStyle';
+import { withYoy } from '@/components/charts/YoyTail';
+import { unitsYoy } from '@/lib/yoy';
 import { fmtFull, fmtUnits, OEM_COLORS } from './helpers';
 
 export interface CountryTop15Row {
   name: string;
   sales: number;
+  /** 전년(완결 연도) 합계 — 툴팁 YoY 용. 전년 행이 없으면 생략 */
+  prevSales?: number;
 }
 
 interface Props {
@@ -38,7 +42,11 @@ export default function CountryTop15({ rows }: Props) {
 
   const { data, total } = useMemo(() => {
     const t = rows.reduce((s, r) => s + r.sales, 0);
-    const d = rows.map((r, i) => ({ ...r, color: OEM_COLORS[i % OEM_COLORS.length] }));
+    const d = rows.map((r, i) => ({
+      ...r,
+      yoy: unitsYoy(r.sales, r.prevSales),
+      color: OEM_COLORS[i % OEM_COLORS.length],
+    }));
     return { data: d, total: t };
   }, [rows]);
 
@@ -55,10 +63,12 @@ export default function CountryTop15({ rows }: Props) {
           <XAxis type="number" tickFormatter={(v) => fmtUnits(v)} className="text-sm" />
           <YAxis type="category" dataKey="name" width={130} tick={{ fontSize: 14 }} interval={0} />
           <Tooltip
-            formatter={(v) => {
+            formatter={(v, _name, item) => {
               const n = Number(v);
               const pct = total > 0 ? ((n / total) * 100).toFixed(1) : '0.0';
-              return [`${fmtFull(n)} 대 (${pct}%)`, '판매량'];
+              // 전년(완결 연도) 대비 — 두 해 모두 12월까지 찬 연 합계라 그대로 비교한다
+              const yoy = (item?.payload as { yoy?: number | null } | undefined)?.yoy;
+              return [withYoy(`${fmtFull(n)} 대 (${pct}%)`, yoy), '판매량'];
             }}
             cursor={{ fill: 'var(--muted)' }}
             contentStyle={TOOLTIP_CONTENT_STYLE}

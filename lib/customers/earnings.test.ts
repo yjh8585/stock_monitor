@@ -69,6 +69,7 @@ describe('ytdAnnualPoint — 연간 보기의 올해 YTD 행(A8)', () => {
     const y = ytdAnnualPoint(qs, [pt(2025, null, 400)]);
     expect(y).toMatchObject({
       period_label: '2026 YTD(1~2분기)',
+      is_ytd: true, // 차트 툴팁 YoY 가 라벨 문구가 아니라 이 플래그로 진행 연도를 가른다
       revenue_bn: 200,
       operating_income_bn: 10,
       net_income_bn: 3,

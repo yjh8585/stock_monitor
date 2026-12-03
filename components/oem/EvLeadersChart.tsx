@@ -20,6 +20,8 @@ import {
   GRID_STROKE_OPACITY,
 } from '@/components/oem-companies/common/chartStyle';
 import { targetYear } from '@/lib/oem/aggregate';
+import { withPp, withYoy } from '@/components/charts/YoyTail';
+import { shareDiffPp, unitsYoy } from '@/lib/yoy';
 import { fmtFull, fmtUnits, ptSumByGroup, shortenOemName } from './helpers';
 
 interface Props {
@@ -28,20 +30,32 @@ interface Props {
 
 const TOP_N = 10;
 
-/** EV 대전 — 좌: TOP10 EV 판매량 / 우: 같은 OEM의 EV 비율 (%) · 직전 완결 연도(targetYear()) 기준 */
+/** 연도 하나의 OEM별 EV+PHEV 대수·전체 대수 */
+function evByGroupOfYear(
+  groupPtMonth: OemSalesGroupPtMonth[],
+  year: number
+): Map<string, { ev: number; total: number }> {
+  const ptByGroup = ptSumByGroup(groupPtMonth, year * 100 + 1, year * 100 + 12);
+  // EV 판매량 = EV + PHEV (전동화 통합)
+  const evByGroup = new Map<string, { ev: number; total: number }>();
+  for (const [g, ptMap] of ptByGroup) {
+    const ev = (ptMap.get('EV') ?? 0) + (ptMap.get('PHEV') ?? 0);
+    const total = [...ptMap.values()].reduce((a, b) => a + b, 0);
+    evByGroup.set(g, { ev, total });
+  }
+  return evByGroup;
+}
+
+/**
+ * EV 대전 — 좌: TOP10 EV 판매량 / 우: 같은 OEM의 EV 비율 (%) · 직전 완결 연도(targetYear()) 기준.
+ * 툴팁은 전년(완결 연도) 대비 — 판매량은 YoY %, EV 비율은 %p.
+ */
 export default function EvLeadersChart({ groupPtMonth }: Props) {
   const h = useChartHeight(220, 300, 360);
   const { sales, ratio, tgtYr } = useMemo(() => {
     const tgt = targetYear();
-    const ptByGroup = ptSumByGroup(groupPtMonth, tgt * 100 + 1, tgt * 100 + 12);
-
-    // EV 판매량 = EV + PHEV (전동화 통합)
-    const evByGroup = new Map<string, { ev: number; total: number }>();
-    for (const [g, ptMap] of ptByGroup) {
-      const ev = (ptMap.get('EV') ?? 0) + (ptMap.get('PHEV') ?? 0);
-      const total = [...ptMap.values()].reduce((a, b) => a + b, 0);
-      evByGroup.set(g, { ev, total });
-    }
+    const evByGroup = evByGroupOfYear(groupPtMonth, tgt);
+    const prevByGroup = evByGroupOfYear(groupPtMonth, tgt - 1);
 
     // 좌: EV 판매량 TOP10
     const top10ByEv = [...evByGroup.entries()]
@@ -51,6 +65,7 @@ export default function EvLeadersChart({ groupPtMonth }: Props) {
       .map(([rawName, v], i) => ({
         name: shortenOemName(rawName),
         sales: v.ev,
+        yoy: unitsYoy(v.ev, prevByGroup.get(rawName)?.ev),
         color: i === 0 ? '#22c55e' : '#16a34a',
       }));
 
@@ -58,7 +73,12 @@ export default function EvLeadersChart({ groupPtMonth }: Props) {
     const MIN_TOTAL = 500_000;
     const top10ByRatio = [...evByGroup.entries()]
       .filter(([, v]) => v.total >= MIN_TOTAL)
-      .map(([rawName, v]) => ({ name: shortenOemName(rawName), ratio: (v.ev / v.total) * 100 }))
+      .map(([rawName, v]) => {
+        const ratio = (v.ev / v.total) * 100;
+        const p = prevByGroup.get(rawName);
+        const prevRatio = p && p.total > 0 ? (p.ev / p.total) * 100 : null;
+        return { name: shortenOemName(rawName), ratio, pp: shareDiffPp(ratio, prevRatio) };
+      })
       .sort((a, b) => b.ratio - a.ratio)
       .slice(0, TOP_N)
       .map((d, i) => ({
@@ -92,7 +112,13 @@ export default function EvLeadersChart({ groupPtMonth }: Props) {
               interval={0}
             />
             <Tooltip
-              formatter={(v) => [fmtFull(Number(v)) + ' 대', 'EV+PHEV']}
+              formatter={(v, _name, item) => [
+                withYoy(
+                  fmtFull(Number(v)) + ' 대',
+                  (item?.payload as { yoy?: number | null } | undefined)?.yoy
+                ),
+                'EV+PHEV',
+              ]}
               cursor={{ fill: 'var(--muted)' }}
               contentStyle={TOOLTIP_CONTENT_STYLE}
             />
@@ -138,7 +164,13 @@ export default function EvLeadersChart({ groupPtMonth }: Props) {
               interval={0}
             />
             <Tooltip
-              formatter={(v) => [`${Number(v).toFixed(1)}%`, 'EV 비율']}
+              formatter={(v, _name, item) => [
+                withPp(
+                  `${Number(v).toFixed(1)}%`,
+                  (item?.payload as { pp?: number | null } | undefined)?.pp
+                ),
+                'EV 비율',
+              ]}
               cursor={{ fill: 'var(--muted)' }}
               contentStyle={TOOLTIP_CONTENT_STYLE}
             />

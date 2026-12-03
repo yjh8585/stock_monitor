@@ -12,6 +12,7 @@ import {
   YAxis,
 } from 'recharts';
 import { TOOLTIP_CONTENT_STYLE_SM } from '@/components/charts/chartTheme';
+import { withYoy } from '@/components/charts/YoyTail';
 import { useChartHeight } from '@/lib/useChartHeight';
 import type { HyundaiEuRetailPoint } from '@/lib/types';
 import { GRID_STROKE_OPACITY } from '../common/chartStyle';
@@ -68,11 +69,14 @@ export default function HyundaiEuRetailChartInner({ data }: Props) {
         />
         <Tooltip
           contentStyle={TOOLTIP_CONTENT_STYLE_SM}
-          formatter={(value, name) => {
+          formatter={(value, name, item) => {
             if (value == null) return ['—', String(name)];
             const v = Number(value);
-            if (name === '월 retail') return [`${v.toLocaleString('ko-KR')}대`, '월 retail'];
-            if (name === 'YoY %') return [`${v.toFixed(1)}%`, 'YoY %'];
+            // 전년 동월 대비는 막대 줄 꼬리로 붙인다(공용 형식) — YoY 꺾은선은 툴팁에서 뺐다(tooltipType="none").
+            if (name === '월 retail') {
+              const yoy = (item?.payload as HyundaiEuRetailPoint | undefined)?.yoy_pct;
+              return [withYoy(`${v.toLocaleString('ko-KR')}대`, yoy), '월 retail'];
+            }
             return [`${v.toLocaleString('ko-KR')}`, String(name)];
           }}
         />
@@ -102,6 +106,7 @@ export default function HyundaiEuRetailChartInner({ data }: Props) {
           dot={{ r: 2, fill: '#dc2626' }}
           isAnimationActive={false}
           connectNulls
+          tooltipType="none"
           hide={isHidden('yoy_pct')}
         />
       </ComposedChart>

@@ -189,17 +189,23 @@ describe('순위 행 (전체 탭 차트 입력)', () => {
     expect(r.brand).toContainEqual({ oem_group: 'MG', year_month: 202602, sales: 9 });
   });
 
-  it('차종 구조는 production 을 sales 로 옮기고 마지막 완결 연도만 싣는다', () => {
+  it('차종 구조는 production 을 sales 로 옮기고 마지막 완결 연도와 그 전해(툴팁 YoY)만 싣는다', () => {
     expect(
       buildTypeSegMonth(
         [
           { vehicle_type: 'SUV', segment: 'SUV-C', year_month: 202501, production: 7 },
-          { vehicle_type: 'SUV', segment: 'SUV-C', year_month: 202301, production: 1 },
-          { vehicle_type: 'SUV', segment: 'SUV-C', year_month: 202601, production: 2 },
+          { vehicle_type: 'SUV', segment: 'SUV-C', year_month: 202412, production: 5 }, // 전해 → 보존
+          { vehicle_type: 'SUV', segment: 'SUV-C', year_month: 202401, production: 3 }, // 전해 → 보존
+          { vehicle_type: 'SUV', segment: 'SUV-C', year_month: 202312, production: 1 }, // 전전해 → 제외
+          { vehicle_type: 'SUV', segment: 'SUV-C', year_month: 202601, production: 2 }, // 진행 연도 → 제외
         ],
         P
       )
-    ).toEqual([{ vehicle_type: 'SUV', segment: 'SUV-C', year_month: 202501, sales: 7 }]);
+    ).toEqual([
+      { vehicle_type: 'SUV', segment: 'SUV-C', year_month: 202501, sales: 7 },
+      { vehicle_type: 'SUV', segment: 'SUV-C', year_month: 202412, sales: 5 },
+      { vehicle_type: 'SUV', segment: 'SUV-C', year_month: 202401, sales: 3 },
+    ]);
   });
 });
 

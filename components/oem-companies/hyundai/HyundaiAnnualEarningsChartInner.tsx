@@ -1,5 +1,6 @@
 'use client';
 
+import { useMemo } from 'react';
 import {
   Bar,
   CartesianGrid,
@@ -14,10 +15,13 @@ import {
   YAxis,
 } from 'recharts';
 import { TOOLTIP_CONTENT_STYLE_SM } from '@/components/charts/chartTheme';
+import { withPp, withYoy } from '@/components/charts/YoyTail';
 import { bandDomain } from '@/components/management/stellantis/gapAxis';
 import { useChartHeight } from '@/lib/useChartHeight';
 import type { CustomerEarningsPoint } from '@/lib/customers/types';
-import type { HyundaiAnnualEarningsPoint } from '@/lib/types';
+import { sumsWithPrevYearSamePeriods } from '@/lib/oem-companies/hyundai/aggregate';
+import type { HyundaiAnnualEarningsPoint, HyundaiQuarterlyEarningsPoint } from '@/lib/types';
+import { shareDiffPp, unitsYoy } from '@/lib/yoy';
 import {
   DATA_LABEL_STYLE,
   fmtMarginLabel,
@@ -30,6 +34,8 @@ import { useHiddenSeries } from '../common/useHiddenSeries';
 
 interface Props {
   data: HyundaiAnnualEarningsPoint[] | CustomerEarningsPoint[];
+  /** 분기 점 — 진행 연도(YTD) 툴팁 YoY 를 전년 같은 분기까지 잘라 비교할 때만 쓴다. 없으면 YTD 는 YoY 생략. */
+  quarterly?: HyundaiQuarterlyEarningsPoint[] | CustomerEarningsPoint[];
   /** 매출 막대 칸 — 현대 IR = revenue_krw_bn, 고객사(financials) = revenue_bn. 둘 다 십억 단위. */
   revenueKey?: 'revenue_krw_bn' | 'revenue_bn';
   /** 매출 표기 통화(기본 KRW = 조원 표기). */
@@ -58,9 +64,80 @@ function marginValues(
     .filter((v): v is number => v != null && Number.isFinite(v));
 }
 
+type AnnualRow = HyundaiAnnualEarningsPoint | CustomerEarningsPoint;
+type QuarterRow = HyundaiQuarterlyEarningsPoint | CustomerEarningsPoint;
+type RevenueKey = 'revenue_krw_bn' | 'revenue_bn';
+interface EarningsYoy {
+  revenue: number | null;
+  marginPp: number | null;
+}
+
+/** 매출 YoY 문턱 — 금액(십억)이라 대수 문턱(10)이 뜻이 없다. 전년 매출이 0 초과면 비교한다. */
+const MIN_PREV_REVENUE = 0;
+
+function revenueOf(r: AnnualRow | QuarterRow, key: RevenueKey): number | null {
+  if (key === 'revenue_krw_bn') return 'revenue_krw_bn' in r ? r.revenue_krw_bn : null;
+  return 'revenue_bn' in r ? r.revenue_bn : null;
+}
+
+function opIncomeOf(r: QuarterRow): number | null {
+  return 'operating_income_krw_bn' in r ? r.operating_income_krw_bn : r.operating_income_bn;
+}
+
+/** 진행 연도(YTD) 점 — 현대 IR·고객사(`ytdAnnualPoint`) 모두 `is_ytd` 플래그로 가른다(라벨 문구 의존 금지). */
+function isYtdRow(r: AnnualRow): boolean {
+  return r.is_ytd === true;
+}
+
+/** 분기 점 → 연도별 「전년 같은 분기」 합계. 매출이 빈 분기는 아직 안 나온 분기라 뺀다.
+ *  영업이익이 빈 분기가 있으면 opMissing 을 세어 전년 이익률을 만들지 않는다. */
+function prevSameQuarters(quarterly: readonly QuarterRow[], key: RevenueKey) {
+  const points = quarterly.flatMap((q) => {
+    const rev = revenueOf(q, key);
+    if (q.fiscal_quarter == null || rev == null) return [];
+    const op = opIncomeOf(q);
+    const parts: Record<string, number> = op == null ? { rev, opMissing: 1 } : { rev, op };
+    return [{ period: `${q.fiscal_year}-Q${q.fiscal_quarter}`, total: 0, parts }];
+  });
+  return sumsWithPrevYearSamePeriods(points);
+}
+
+/** 툴팁 전년 대비 — 연도 라벨 → {매출 YoY %, 영업이익률 %p}.
+ *  완결 연도끼리는 연간 점 그대로, 어느 한쪽이 YTD(부분 연도)면 분기로 전년 같은 분기까지 잘라 비교한다.
+ *  자를 수 없으면(분기 점 없음·전년 분기 누락) 그 해는 생략 — 「올해 1~3분기 vs 전년 1~4분기」 금지. */
+function buildYoyByLabel(
+  rows: readonly AnnualRow[],
+  quarterly: readonly QuarterRow[],
+  key: RevenueKey
+): Map<string, EarningsYoy> {
+  const byYear = new Map(rows.map((r) => [r.fiscal_year, r]));
+  const sameQuarters = prevSameQuarters(quarterly, key);
+  const out = new Map<string, EarningsYoy>();
+  for (const r of rows) {
+    const rev = revenueOf(r, key);
+    const prevRow = byYear.get(r.fiscal_year - 1);
+    if (prevRow && !isYtdRow(r) && !isYtdRow(prevRow)) {
+      const revenue = unitsYoy(rev, revenueOf(prevRow, key), MIN_PREV_REVENUE);
+      const marginPp = shareDiffPp(r.operating_margin_pct, prevRow.operating_margin_pct);
+      out.set(r.period_label, { revenue, marginPp });
+      continue;
+    }
+    const prev = sameQuarters.get(String(r.fiscal_year))?.prev.parts;
+    if (!prev) continue;
+    const prevMargin =
+      prev.opMissing == null && prev.op != null && prev.rev > 0 ? (prev.op / prev.rev) * 100 : null;
+    out.set(r.period_label, {
+      revenue: unitsYoy(rev, prev.rev, MIN_PREV_REVENUE),
+      marginPp: shareDiffPp(r.operating_margin_pct, prevMargin),
+    });
+  }
+  return out;
+}
+
 /** 연간 실적 ComposedChart — 분기 합산(YTD 포함) + 가중평균 opm. */
 export default function HyundaiAnnualEarningsChartInner({
   data,
+  quarterly,
   revenueKey = 'revenue_krw_bn',
   currency = 'KRW',
   allowNegativeMargin = false,
@@ -73,6 +150,10 @@ export default function HyundaiAnnualEarningsChartInner({
   const rows: readonly (HyundaiAnnualEarningsPoint | CustomerEarningsPoint)[] = data;
   const height = useChartHeight(260, 300, 340);
   const { isHidden, legendProps } = useHiddenSeries();
+  const yoyByLabel = useMemo(
+    () => buildYoyByLabel(rows, quarterly ?? [], revenueKey),
+    [rows, quarterly, revenueKey]
+  );
 
   return (
     <ResponsiveContainer width="100%" height={height}>
@@ -117,12 +198,15 @@ export default function HyundaiAnnualEarningsChartInner({
             const v = Number(value);
             // 고객사 점(CustomerEarningsPoint)엔 YTD 칸이 없어 접미사가 빈 문자열이 된다.
             const payload = item?.payload as
-              | { is_ytd?: boolean; quarters_used?: number }
+              | { is_ytd?: boolean; quarters_used?: number; period_label?: string }
               | undefined;
             const ytdSuffix = payload?.is_ytd ? ` (YTD: ${payload.quarters_used}분기)` : '';
-            if (name === '매출') return [`${fmt.tooltip(v)}${ytdSuffix}`, '매출'];
+            const yoy = yoyByLabel.get(payload?.period_label ?? '');
+            if (name === '매출') {
+              return [withYoy(`${fmt.tooltip(v)}${ytdSuffix}`, yoy?.revenue), '매출'];
+            }
             if (name === '영업이익률') {
-              return [`${v.toFixed(2)}%${ytdSuffix}`, '영업이익률'];
+              return [withPp(`${v.toFixed(2)}%${ytdSuffix}`, yoy?.marginPp), '영업이익률'];
             }
             return [`${v.toLocaleString('ko-KR')}`, String(name)];
           }}

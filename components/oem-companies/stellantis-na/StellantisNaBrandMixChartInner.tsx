@@ -12,7 +12,9 @@ import {
   YAxis,
 } from 'recharts';
 import { TOOLTIP_CONTENT_STYLE } from '@/components/charts/chartTheme';
+import { YoyTail, PpTail } from '@/components/charts/YoyTail';
 import { useChartHeight } from '@/lib/useChartHeight';
+import { prevYearComparables, shareDiffPp, unitsYoy } from '@/lib/yoy';
 import type { StellantisNaBrandStackPoint } from '@/lib/types';
 import { GRID_STROKE_OPACITY } from '../common/chartStyle';
 import { useHiddenSeries } from '../common/useHiddenSeries';
@@ -31,19 +33,31 @@ type ViewMode = 'year' | 'quarter';
 interface ChartRow {
   period_label: string;
   total: number;
-  /** brand별 비중(%) + 절대값 units (tooltip용). */
-  [key: string]: number | string;
+  /** brand별 비중(%) + 절대값 units·대수 YoY(%)·비중 전년비(%p) (tooltip용 · 없으면 null). */
+  [key: string]: number | string | null;
 }
 
-/** points → 비중(%) + units(tooltip 보조) 행. */
-function toPctRows(points: StellantisNaBrandStackPoint[], brands: string[]): ChartRow[] {
+/** 전년 비교값(brand별 대수 + total). */
+type PrevValues = Record<string, number> | null | undefined;
+
+/** points → 비중(%) + units·YoY·%p(tooltip 보조) 행. */
+function toPctRows(
+  points: StellantisNaBrandStackPoint[],
+  brands: string[],
+  prevOf: (p: StellantisNaBrandStackPoint) => PrevValues
+): ChartRow[] {
   return points.map((p) => {
     const row: ChartRow = { period_label: p.period_label, total: p.total };
     const totalSafe = p.total > 0 ? p.total : 1;
+    const prev = prevOf(p);
+    const prevTotal = prev && prev.total > 0 ? prev.total : null;
     for (const b of brands) {
       const v = p.brands[b] ?? 0;
       row[b] = (v / totalSafe) * 100;
       row[`${b}_units`] = v;
+      row[`${b}_yoy`] = unitsYoy(v, prev?.[b]);
+      const prevPct = prevTotal ? ((prev?.[b] ?? 0) / prevTotal) * 100 : null;
+      row[`${b}_pp`] = p.total > 0 ? shareDiffPp(row[b] as number, prevPct) : null;
     }
     return row;
   });
@@ -56,11 +70,23 @@ export default function StellantisNaBrandMixChartInner({ quarterly, annual }: Pr
 
   const data = mode === 'year' ? annual : quarterly;
 
+  // 전년 비교값 — 분기: 전년 동분기 · 연: 전년 같은 분기까지
+  // (연간 라벨에 YTD 표시가 없어 진행 연도가 전년 4분기 전체와 견줘지지 않게 분기로 자른다)
+  const cmp = useMemo(
+    () =>
+      prevYearComparables(
+        quarterly.map((p) => ({ period: p.period, values: { ...p.brands, total: p.total } }))
+      ),
+    [quarterly]
+  );
+
   const { chartData, brandOrder } = useMemo(() => {
     const order = sortBrandsByTotal(data);
-    const rows = toPctRows(data, order);
+    const rows = toPctRows(data, order, (p) =>
+      mode === 'year' ? cmp.byYear.get(p.period.slice(0, 4)) : cmp.bySub.get(p.period)
+    );
     return { chartData: rows, brandOrder: order };
-  }, [data]);
+  }, [data, mode, cmp]);
 
   return (
     <div>
@@ -126,9 +152,18 @@ export default function StellantisNaBrandMixChartInner({ quarterly, annual }: Pr
             formatter={(value, name, item) => {
               const pct = Number(value ?? 0);
               const key = String(name);
-              const units =
-                (item?.payload as Record<string, number> | undefined)?.[`${key}_units`] ?? 0;
-              return [`${units.toLocaleString('ko-KR')}대 (${pct.toFixed(1)}%)`, key];
+              const row = item?.payload as Record<string, number | null> | undefined;
+              const units = row?.[`${key}_units`] ?? 0;
+              // 대수엔 YoY %, 비중엔 전년비 %p (확정 결정 3)
+              return [
+                <span key="value">
+                  {`${units.toLocaleString('ko-KR')}대 (${pct.toFixed(1)}%`}
+                  <PpTail pp={row?.[`${key}_pp`]} />
+                  {')'}
+                  <YoyTail pct={row?.[`${key}_yoy`]} />
+                </span>,
+                key,
+              ];
             }}
             itemSorter={(item) => -(item.value as number)}
           />

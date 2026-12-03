@@ -11,7 +11,9 @@ import {
   YAxis,
 } from 'recharts';
 import { TOOLTIP_CONTENT_STYLE_SM } from '@/components/charts/chartTheme';
+import { YoyTail } from '@/components/charts/YoyTail';
 import { useChartHeight } from '@/lib/useChartHeight';
+import { unitsYoy } from '@/lib/yoy';
 import { GRID_STROKE_OPACITY } from '../common/chartStyle';
 
 interface Props {
@@ -76,7 +78,8 @@ export default function UzbekistanModelCompareChartInner({
             const row = payload[0].payload as { __prev: number | null; __cur: number };
             const prev = row.__prev;
             const cur = row.__cur;
-            const yoy = prev != null && prev > 0 ? ((cur - prev) / prev) * 100 : null;
+            // 전년 동기(같은 1~N월) 대비 — 전년 값이 10대 미만이면 생략(OEM 공용 문턱).
+            const yoy = showPrev ? unitsYoy(cur, prev) : null;
             return (
               <div
                 className="rounded-md p-2 text-sm"
@@ -90,13 +93,8 @@ export default function UzbekistanModelCompareChartInner({
                 )}
                 <div style={{ color: CUR_COLOR }}>
                   {curLabel}: {cur.toLocaleString('ko-KR')}대
+                  <YoyTail pct={yoy} />
                 </div>
-                {showPrev && yoy != null && (
-                  <div className={yoy >= 0 ? 'text-emerald-600' : 'text-rose-600'}>
-                    YoY {yoy > 0 ? '+' : ''}
-                    {yoy.toFixed(1)}%
-                  </div>
-                )}
               </div>
             );
           }}

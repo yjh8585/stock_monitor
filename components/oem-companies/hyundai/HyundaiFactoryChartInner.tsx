@@ -13,9 +13,12 @@ import {
   YAxis,
 } from 'recharts';
 import { TOOLTIP_CONTENT_STYLE } from '@/components/charts/chartTheme';
+import { YoyTail } from '@/components/charts/YoyTail';
 import { OEM_COLORS } from '@/components/oem/helpers';
+import { prevSumsByPeriod } from '@/lib/oem-companies/hyundai/aggregate';
 import { useChartHeight } from '@/lib/useChartHeight';
 import type { FactoryMixPoint } from '@/lib/types';
+import { unitsYoy } from '@/lib/yoy';
 import { DATA_LABEL_STYLE, GRID_STROKE_OPACITY, Y_AXIS_PADDED_DOMAIN } from '../common/chartStyle';
 import { useHiddenSeries } from '../common/useHiddenSeries';
 
@@ -77,6 +80,25 @@ function sortFactoriesByTotal(data: FactoryMixPoint[]): string[] {
   return [...totals.entries()].sort((a, b) => b[1] - a[1]).map(([n]) => n);
 }
 
+/** 툴팁 YoY — 기간 라벨 → 공장별 YoY %. 월간 = 전년 동월, 연간 = 월별로 전년 같은 달까지 잘라 비교.
+ *  (연간 점엔 YTD 표시가 없어 진행 연도도 반드시 잘라야 한다.) */
+function buildYoyByLabel(
+  data: FactoryMixPoint[],
+  monthly: FactoryMixPoint[],
+  isAnnual: boolean
+): Map<string, Record<string, number | null>> {
+  const toSums = (p: FactoryMixPoint) => ({ period: p.period, total: p.total, parts: p.factories });
+  const prevs = prevSumsByPeriod(data.map(toSums), isAnnual ? monthly.map(toSums) : undefined);
+  const out = new Map<string, Record<string, number | null>>();
+  for (const d of data) {
+    const prev = prevs.get(d.period);
+    const rec: Record<string, number | null> = {};
+    for (const [f, v] of Object.entries(d.factories)) rec[f] = unitsYoy(v, prev?.parts[f]);
+    out.set(d.period_label, rec);
+  }
+  return out;
+}
+
 /** 해외 공장별 stacked bar — 합계 line 없음. Tooltip에 비중(%) 표시.
  *  Legend 클릭으로 시리즈 hide/show 토글 (#1). */
 export default function HyundaiFactoryChartInner({
@@ -90,6 +112,11 @@ export default function HyundaiFactoryChartInner({
   const showLabels = !(hideLabelsOnMonth && mode === 'month');
 
   const data = mode === 'year' ? annual : monthly;
+
+  const yoyByLabel = useMemo(
+    () => buildYoyByLabel(data, monthly, mode === 'year'),
+    [data, monthly, mode]
+  );
 
   /** factory 키(판매량 큰 순) + recharts 친화 row({period_label, total, [factory]: v, _marker: 0}).
    *  - 모든 row에 모든 factory key 0 초기화
@@ -172,9 +199,17 @@ export default function HyundaiFactoryChartInner({
             contentStyle={TOOLTIP_CONTENT_STYLE}
             formatter={(value, name, item) => {
               const v = Number(value ?? 0);
-              const total = Number((item?.payload as { total?: number } | undefined)?.total ?? 0);
+              const p = item?.payload as { total?: number; period_label?: string } | undefined;
+              const total = Number(p?.total ?? 0);
               const pct = total > 0 ? (v / total) * 100 : 0;
-              return [`${v.toLocaleString('ko-KR')}대 (${pct.toFixed(1)}%)`, String(name)];
+              const yoy = yoyByLabel.get(p?.period_label ?? '')?.[String(item?.dataKey)];
+              return [
+                <span key="v">
+                  {v.toLocaleString('ko-KR')}대 ({pct.toFixed(1)}%)
+                  <YoyTail pct={yoy} />
+                </span>,
+                String(name),
+              ];
             }}
             itemSorter={(item) => -(item.value as number)}
           />
@@ -210,6 +245,7 @@ export default function HyundaiFactoryChartInner({
               fill="transparent"
               isAnimationActive={false}
               legendType="none"
+              tooltipType="none"
             >
               <LabelList
                 dataKey="total"

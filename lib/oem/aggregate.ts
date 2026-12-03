@@ -115,20 +115,29 @@ export const OTHER_MODEL_TARGETS: ModelTarget[] = [
   },
 ];
 
-/** 직전 완결 연도 Country별 합계 TOP15. 입력은 oem_sales_country_group_year 뷰 행(연 사전 집계). */
+/**
+ * 직전 완결 연도 Country별 합계 TOP15. 입력은 oem_sales_country_group_year 뷰 행(연 사전 집계).
+ *
+ * 툴팁 YoY 용으로 전년(targetYear()-1) 합계를 `prevSales` 에 싣는다 — 전년 행이 없으면 생략.
+ * 두 해 모두 12월까지 찬 완결 연도라 연 합계끼리 바로 비교한다.
+ */
 export function aggregateCountryTop15(
   rows: OemCountryGroupYear[]
-): { name: string; sales: number }[] {
+): { name: string; sales: number; prevSales?: number }[] {
   const year = targetYear();
   const m = new Map<string, number>();
+  const prev = new Map<string, number>();
   for (const r of rows) {
-    if (r.year !== year) continue;
-    m.set(r.country, (m.get(r.country) ?? 0) + r.sales);
+    if (r.year === year) m.set(r.country, (m.get(r.country) ?? 0) + r.sales);
+    else if (r.year === year - 1) prev.set(r.country, (prev.get(r.country) ?? 0) + r.sales);
   }
   return [...m.entries()]
     .sort((a, b) => b[1] - a[1])
     .slice(0, COUNTRY_TOP_N)
-    .map(([name, sales]) => ({ name, sales }));
+    .map(([name, sales]) => {
+      const p = prev.get(name);
+      return p == null ? { name, sales } : { name, sales, prevSales: p };
+    });
 }
 
 /** TOP10 OEM × TOP10 Country 매트릭스 (직전 완결 연도) + Korea 강제 포함. 입력은 연 사전 집계 뷰 행. */

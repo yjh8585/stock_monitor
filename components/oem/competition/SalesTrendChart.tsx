@@ -18,6 +18,7 @@ import {
 } from 'recharts';
 import { TOOLTIP_CONTENT_STYLE } from '@/components/charts/chartTheme';
 import { LegendRow } from '@/components/charts/ChartLegend';
+import { withYoy } from '@/components/charts/YoyTail';
 import { GRID_STROKE_OPACITY } from '@/components/oem-companies/common/chartStyle';
 import { useHiddenSeries } from '@/components/oem-companies/common/useHiddenSeries';
 import { fmtFull, fmtUnits } from '@/components/oem/helpers';
@@ -26,7 +27,6 @@ import { useChartHeight } from '@/lib/useChartHeight';
 import {
   ChartCard,
   EmptyChart,
-  fmtPct,
   fmtYm,
   fmtYmFull,
   rivalDistinctColor,
@@ -160,14 +160,14 @@ export default function SalesTrendChart({ market }: SalesTrendChartProps) {
             // 비교가 목적인 차트라 그 달의 전 차종을 남기고 미수집만 따로 표기한다.
             filterNull={false}
             // 판매량만 보이면 "많이 팔았다"는 알아도 "나아지는 중인지"는 모른다 → 전년 동월 대비를
-            // 괄호로 붙인다(사용자 지시 2026-08-14). 24개월 창의 첫 12개월은 비교 대상이 창 밖일
-            // 수 있는데, buildSeries 가 자르기 전 원계열에서 계산해 두므로 대부분 값이 있다.
+            // 붙인다(사용자 지시 2026-08-14 · 형식은 OEM 공용 `withYoy` 로 통일 2026-12-03). 24개월 창의
+            // 첫 12개월은 비교 대상이 창 밖일 수 있는데, buildSeries 가 자르기 전 원계열에서 계산해
+            // 두므로 대부분 값이 있다. 전년 동월이 없으면 꼬리를 생략한다.
             formatter={(value, name, item) => {
               if (value == null) return ['데이터 없음', name];
               const row = (item as { payload?: TrendRow }).payload;
               const yoy = row?.[String(item.dataKey) + YOY_SUFFIX];
-              const suffix = typeof yoy === 'number' ? ` (${fmtPct(yoy)})` : ' (전년 동월 없음)';
-              return [`${fmtFull(Number(value))}대${suffix}`, name];
+              return [withYoy(`${fmtFull(Number(value))}대`, yoy), name];
             }}
           />
           {lines.map((l) => (

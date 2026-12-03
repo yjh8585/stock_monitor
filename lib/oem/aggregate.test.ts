@@ -39,13 +39,29 @@ function mcm(
 }
 
 describe('aggregateCountryTop15', () => {
-  it('targetYear() 밖 rows 무시', () => {
+  it('targetYear() 밖 rows 는 순위에 안 들어가고 전년만 prevSales 로 싣는다', () => {
     const result = aggregateCountryTop15([
-      cgy('Toyota Group', 'Japan', targetYear() - 1, 100), // 전년 → 무시
+      cgy('Toyota Group', 'Japan', targetYear() - 2, 7), // 전전년 → 무시
+      cgy('Toyota Group', 'Japan', targetYear() - 1, 100), // 전년 → prevSales
       cgy('Toyota Group', 'Japan', targetYear(), 50),
       cgy('Toyota Group', 'Japan', targetYear() + 1, 999), // 익년 → 무시
     ]);
-    expect(result).toEqual([{ name: 'Japan', sales: 50 }]);
+    expect(result).toEqual([{ name: 'Japan', sales: 50, prevSales: 100 }]);
+  });
+
+  it('전년 합계는 국가별로 OEM 을 합치고, 전년에만 있는 국가는 순위에 안 들어간다', () => {
+    const result = aggregateCountryTop15([
+      cgy('A', 'USA', targetYear(), 300),
+      cgy('A', 'USA', targetYear() - 1, 120),
+      cgy('B', 'USA', targetYear() - 1, 80),
+      cgy('A', 'Korea', targetYear(), 50), // 전년 없음 → prevSales 생략
+      cgy('A', 'Japan', targetYear() - 1, 999), // 전년에만 있음 → 제외
+    ]);
+    expect(result).toEqual([
+      { name: 'USA', sales: 300, prevSales: 200 },
+      { name: 'Korea', sales: 50 },
+    ]);
+    expect(result[1]).not.toHaveProperty('prevSales');
   });
 
   it('country별 합계 + sales 내림차순 정렬', () => {

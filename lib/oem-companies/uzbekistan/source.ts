@@ -57,6 +57,11 @@ export interface UzbekistanShareRow {
   /** 각 brand의 비중 (%, 0~100). */
   shares: Record<string, number>;
   total: number;
+  /**
+   * 전년 «같은 기간»의 비중(%, 0~100) — 툴팁 전년비(%p)용. 만년이면 전년 만년, 진행 연도(YTD)면
+   * 전년 같은 달까지. 같은 기간으로 못 자르면 없다(→ %p 생략).
+   */
+  prev_shares?: Record<string, number>;
 }
 
 /** 차종(모델)별 연도별 생산량 표 — 연도 컬럼(만년 또는 1~N월 누계) + 최신연도 YTD + YoY. */
@@ -425,7 +430,18 @@ function aggregateModelProductionByYear(
   });
 }
 
-/** 시장점유율(생산 기준) — aggregateModelProductionByYear 결과를 연도별 100%로 정규화. */
+/** 값 묶음을 합계 대비 비중(%, 0~100)으로. 합계가 0 이면 undefined. */
+function toShares(values: Record<string, number> | undefined): Record<string, number> | undefined {
+  if (!values) return undefined;
+  const total = Object.values(values).reduce((a, b) => a + b, 0);
+  if (total <= 0) return undefined;
+  return Object.fromEntries(Object.entries(values).map(([k, v]) => [k, (v / total) * 100]));
+}
+
+/**
+ * 시장점유율(생산 기준) — aggregateModelProductionByYear 결과를 연도별 100%로 정규화.
+ * 전년비용 `prev_shares` 는 생산 집계가 만든 전년 같은 기간 값(`prev`)으로 만든다.
+ */
 function aggregateModelShareByYear(
   rows: UzbekistanRow[],
   dimension: 'brand' | 'company'
@@ -435,7 +451,14 @@ function aggregateModelShareByYear(
     for (const [k, v] of Object.entries(p.brands)) {
       shares[k] = p.total > 0 ? (v / p.total) * 100 : 0;
     }
-    return { period: p.period, period_label: p.period_label, shares, total: p.total };
+    const prevShares = toShares(p.prev);
+    return {
+      period: p.period,
+      period_label: p.period_label,
+      shares,
+      total: p.total,
+      ...(prevShares ? { prev_shares: prevShares } : {}),
+    };
   });
 }
 
@@ -702,7 +725,18 @@ function aggregateCompanySalesShare(
     for (const [c, v] of Object.entries(companies)) {
       shares[c] = total > 0 ? (v / total) * 100 : 0;
     }
-    return { period: y, period_label: annualYtdLabel(y, monthsByYear).label, shares, total };
+    const { label, isYtd } = annualYtdLabel(y, monthsByYear);
+    // 전년비: 만년끼리만. 진행 연도(YTD)는 연 행이 회사별 누계뿐이라 전년 같은 달까지 못 자른다 → 생략.
+    const prevY = String(parseInt(y, 10) - 1);
+    const prevIsYtd = annualYtdLabel(prevY, monthsByYear).isYtd;
+    const prevShares = isYtd || prevIsYtd ? undefined : toShares(byYear.get(prevY));
+    return {
+      period: y,
+      period_label: label,
+      shares,
+      total,
+      ...(prevShares ? { prev_shares: prevShares } : {}),
+    };
   });
 }
 

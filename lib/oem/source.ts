@@ -120,13 +120,14 @@ async function fetchModelRows(
 }
 
 /**
- * oem_sales_country_group_year 뷰 — 지정 연도만 fetch (국가 TOP15/매트릭스용).
+ * oem_sales_country_group_year 뷰 — 지정 연도들만 fetch (국가 TOP15/매트릭스용).
  * DB가 연·OEM·국가로 사전 집계한 소량(연 ~2천 행)만 받아 프리렌더 부담을 제거한다.
- * `.range()` 다중 페이지는 결정적 정렬 필수 → 뷰 유니크 키(oem_group, country)로 정렬.
+ * 대상 연도 + 전년(국가 TOP15 툴팁 YoY)을 함께 받는다 — 매트릭스는 대상 연도만 쓴다.
+ * `.range()` 다중 페이지는 결정적 정렬 필수 → 구체화 뷰 유니크 인덱스(year, oem_group, country) 순서로 정렬.
  */
 async function fetchCountryGroupYear(
   supabase: AnonClient,
-  year: number
+  years: number[]
 ): Promise<OemCountryGroupYear[]> {
   const out: OemCountryGroupYear[] = [];
   let from = 0;
@@ -134,7 +135,8 @@ async function fetchCountryGroupYear(
     const { data, error } = await supabase
       .from('oem_sales_country_group_year')
       .select('*')
-      .eq('year', year)
+      .in('year', years)
+      .order('year')
       .order('oem_group')
       .order('country')
       .range(from, from + SUPABASE_PAGE_SIZE - 1);
@@ -202,7 +204,7 @@ export async function getOemData() {
     // cacheLife('days') 라 해가 바뀌어도 최대 하루는 옛 연도 결과가 남을 수 있다.
     // 사용자 결정(2026-09-08): 허용 범위. 연도를 캐시 키로 올리려면 인자로 빼야 하는데
     // 그러면 매일 새 캐시 엔트리가 생겨 ISR Write 가 는다.
-    fetchCountryGroupYear(supabase, targetYear()),
+    fetchCountryGroupYear(supabase, [targetYear() - 1, targetYear()]),
     fetchUsaGroupMonth(supabase),
     fetchAll(supabase, 'oem_sales_type_seg_month', ['vehicle_type', 'segment', 'year_month']),
     fetchModelRows(

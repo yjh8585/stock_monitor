@@ -16,6 +16,7 @@ import { TOOLTIP_CONTENT_STYLE } from '@/components/charts/chartTheme';
 import type { ModelMonthlySeries } from '@/lib/types';
 import { useChartHeight } from '@/lib/useChartHeight';
 import { GRID_STROKE_OPACITY } from '@/components/oem-companies/common/chartStyle';
+import { withYoy } from '@/components/charts/YoyTail';
 import { fmtFull, fmtUnits } from './helpers';
 
 interface Props {
@@ -93,12 +94,10 @@ function ModelChart({ series }: { series: ModelMonthlySeries }) {
             width={35}
           />
           <Tooltip
-            formatter={(v, name) => {
-              if (name === 'YoY') {
-                if (v == null) return ['—', 'YoY'];
-                return [`${Number(v).toFixed(1)}%`, 'YoY'];
-              }
-              return [`${fmtFull(Number(v))} 대`, '판매량'];
+            // 전년 동월 YoY 는 판매량 줄 꼬리로 붙인다(공용 형식) — YoY 선은 툴팁에서 빼 중복을 없앤다
+            formatter={(v, _name, item) => {
+              const yoy = (item?.payload as { yoy?: number | null } | undefined)?.yoy;
+              return [withYoy(`${fmtFull(Number(v))} 대`, yoy), '판매량'];
             }}
             contentStyle={TOOLTIP_CONTENT_STYLE}
           />
@@ -115,6 +114,7 @@ function ModelChart({ series }: { series: ModelMonthlySeries }) {
             type="monotone"
             dataKey="yoy"
             name="YoY"
+            tooltipType="none"
             stroke="#dc2626"
             strokeWidth={1.5}
             dot={false}

@@ -14,6 +14,8 @@ import {
 } from 'recharts';
 import { TOOLTIP_CONTENT_STYLE } from '@/components/charts/chartTheme';
 import { fmtChange, arrowColor } from '@/lib/format';
+import { withYoy } from '@/components/charts/YoyTail';
+import { unitsYoy } from '@/lib/yoy';
 import type { OemSalesGroupMonth } from '@/lib/types';
 import { currentYear } from '@/lib/currentYear';
 import {
@@ -68,6 +70,8 @@ export default function Top30YtdChart({
     name: shortenOemName(r.oem_group),
     sales: r.sales,
     rank: r.rank,
+    // 툴팁 YoY — 전년 같은 달까지(sales_prev)와 비교. 표의 r.yoy 와 달리 전년 10대 미만은 생략
+    yoy: unitsYoy(r.sales, r.sales_prev),
     color: OEM_COLORS[i % OEM_COLORS.length],
   }));
 
@@ -94,7 +98,13 @@ export default function Top30YtdChart({
               interval={0}
             />
             <Tooltip
-              formatter={(v) => [fmtFull(Number(v)) + ' 대', metricLabel]}
+              formatter={(v, _name, item) => [
+                withYoy(
+                  fmtFull(Number(v)) + ' 대',
+                  (item?.payload as { yoy?: number | null } | undefined)?.yoy
+                ),
+                metricLabel,
+              ]}
               cursor={{ fill: 'var(--muted)' }}
               contentStyle={TOOLTIP_CONTENT_STYLE}
             />

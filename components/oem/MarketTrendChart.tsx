@@ -15,14 +15,15 @@ import {
   YAxis,
 } from 'recharts';
 import { TOOLTIP_CONTENT_STYLE } from '@/components/charts/chartTheme';
-import { arrowColor, fmtChange, growthPct } from '@/lib/format';
+import { withYoy } from '@/components/charts/YoyTail';
+import { prevYearComparables, prevYearYm, unitsYoy } from '@/lib/yoy';
 import type { OemSalesGroupMonth } from '@/lib/types';
 import {
   DATA_LABEL_STYLE,
   GRID_STROKE_OPACITY,
 } from '@/components/oem-companies/common/chartStyle';
 import { currentYear } from '@/lib/currentYear';
-import { findLatestYm, fmtFull, fmtUnits, totalByMonth, ymLabel, ymYear } from './helpers';
+import { fmtFull, fmtUnits, totalByMonth, ymLabel, ymYear } from './helpers';
 
 interface Props {
   groupMonth: OemSalesGroupMonth[];
@@ -30,16 +31,10 @@ interface Props {
 
 type ViewMode = 'year' | 'month';
 
-/** Tooltip: "판매량  1,234,567 대 · YoY ▲5.3%" (전년 동월/동년 대비, YTD 연도는 YoY 생략) */
+/** Tooltip: "판매량  1,234,567 대 · YoY ▲5.3%" (월=전년 동월, 연=전년 · 진행 연도는 전년 같은 달까지) */
 function renderSalesTooltip(value: unknown, _name: unknown, item: unknown) {
-  const yoy = (item as { payload?: { yoy?: number | null } })?.payload?.yoy ?? null;
-  return [
-    <span key="sales">
-      {fmtFull(Number(value))} 대
-      {yoy != null && <span className={arrowColor(yoy)}>{` · YoY ${fmtChange(yoy)}`}</span>}
-    </span>,
-    '판매량',
-  ];
+  const yoy = (item as { payload?: { yoy?: number | null } })?.payload?.yoy;
+  return [withYoy(`${fmtFull(Number(value))} 대`, yoy), '판매량'];
 }
 
 /** 글로벌 시장 추이 — 연/월 토글 (기본 연간) */
@@ -50,15 +45,12 @@ export default function MarketTrendChart({ groupMonth }: Props) {
   const monthData = useMemo(() => {
     const totals = totalByMonth(groupMonth);
     const salesByYm = new Map(totals.map((d) => [d.ym, d.sales]));
-    return totals.map((d) => {
-      const prev = salesByYm.get(d.ym - 100); // 전년 동월 (YYYYMM - 100)
-      return {
-        ym: d.ym,
-        label: ymLabel(d.ym),
-        sales: d.sales,
-        yoy: prev != null ? growthPct(d.sales, prev) : null,
-      };
-    });
+    return totals.map((d) => ({
+      ym: d.ym,
+      label: ymLabel(d.ym),
+      sales: d.sales,
+      yoy: unitsYoy(d.sales, salesByYm.get(prevYearYm(d.ym))), // 전년 동월
+    }));
   }, [groupMonth]);
 
   const yearData = useMemo(() => {
@@ -69,18 +61,15 @@ export default function MarketTrendChart({ groupMonth }: Props) {
       yearMap.set(y, (yearMap.get(y) ?? 0) + r.sales);
     }
     const years = [...yearMap.keys()].sort((a, b) => a - b);
-    const maxYear = years.length ? years[years.length - 1] : 0;
-    // 마지막 연도가 12월 미만(YTD)이면 전년 전체와 비교 시 왜곡 → 해당 연도 YoY 생략
-    const latestYm = findLatestYm(groupMonth, maxYear);
-    const maxYearIsYtd = latestYm != null && latestYm % 100 < 12;
+    // 비교 기준 = 전년의 「같은 달」 합계 — 12월까지 찬 해는 전년 연간, 진행 연도(1~N월)는
+    // 전년 1~N월(「올해 1~10월 vs 전년 1~12월」 비교 금지 — 2026-12-03 확정 결정).
+    // 전년에 그 달이 하나라도 없으면(데이터 첫해가 중간 달부터 등) 생략 — 공용 `prevYearComparables`.
+    const { byYear: prevByYear } = prevYearComparables(
+      totalByMonth(groupMonth).map((d) => ({ period: String(d.ym), values: { sales: d.sales } }))
+    );
     return years.map((y) => {
       const sales = yearMap.get(y)!;
-      const isYtd = y === maxYear && maxYearIsYtd;
-      return {
-        year: String(y),
-        sales,
-        yoy: isYtd ? null : growthPct(sales, yearMap.get(y - 1) ?? null),
-      };
+      return { year: String(y), sales, yoy: unitsYoy(sales, prevByYear.get(String(y))?.sales) };
     });
   }, [groupMonth]);
 

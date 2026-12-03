@@ -370,12 +370,16 @@ export function buildExportGroupMonth(
 
 // ─── 차종 구조 — 전체 탭 TypeSegmentChart ────────────────────────────────
 
-/** 차트가 p.fullYear 한 해만 읽으므로(화면이 year 로 넘긴다) 그해만 싣는다 */
+/**
+ * 차트는 p.fullYear 한 해를 그리고(화면이 year 로 넘긴다) 툴팁 YoY 로 그 전해를 견준다 —
+ * 두 해(p.fullYear − 1 ~ p.fullYear)만 싣는다. 둘 다 12월까지 찬 해라 연 합계끼리 비교한다.
+ */
 export function buildTypeSegMonth(
   rows: ChinaSegmentRow[],
   p: ChinaPeriods
 ): OemSalesTypeSegMonth[] {
-  const [from, to] = yearRange(p.fullYear);
+  const [from] = yearRange(p.fullYear - 1);
+  const [, to] = yearRange(p.fullYear);
   return rows
     .filter((r) => r.year_month >= from && r.year_month <= to)
     .map((r) => ({

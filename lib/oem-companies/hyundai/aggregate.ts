@@ -8,6 +8,7 @@
  * CompanySaleRow 기반이라 회사 무관. 향후 공통화 검토 가능.
  */
 import { currentYear } from '@/lib/currentYear';
+import { prevYearKey } from '@/lib/yoy';
 import type {
   CompanyKpiSummary,
   CompanyPowertrain,
@@ -1442,6 +1443,26 @@ export function listFactoryModelMixYears(
   return [...set].sort();
 }
 
+/**
+ * 해외 공장 월 자료가 1~12월 다 있는 «완결» 연도 목록(오름차순) — 공장×차종 mix 툴팁 YoY 용.
+ * 진행 연도(12월 미도착)와 데이터 첫해가 중간 달부터인 해를 걸러, 연간끼리 비교할 수 있는 해만 남긴다.
+ */
+export function listFactoryModelMixCompleteYears(
+  rows: (CompanySaleRowWithPt & { factory: string })[]
+): string[] {
+  const monthsByYear = new Map<string, Set<string>>();
+  for (const r of rows) {
+    if (r.period_type !== 'month' || r.factory === '') continue;
+    const y = periodYear(r.year_period);
+    if (!monthsByYear.has(y)) monthsByYear.set(y, new Set());
+    monthsByYear.get(y)!.add(r.year_period.slice(-2));
+  }
+  return [...monthsByYear.entries()]
+    .filter(([, ms]) => ms.size === 12)
+    .map(([y]) => y)
+    .sort();
+}
+
 /** 공장별 × 차종 mix (선택 연도). 각 공장 카드 1장 — TOP N 차종 + Others.
  *  yearFilter 미지정 시 가장 최근 완료 연도 사용.
  *  data 없는 공장은 자동 제외. */
@@ -1627,4 +1648,80 @@ export function aggregateHyundaiQuarterlyRegions(
     p.total += kUnits;
   }
   return [...byPeriod.values()].sort((a, b) => (a.period < b.period ? -1 : 1));
+}
+
+// ============================================================
+// 툴팁 YoY — 연간 값의 「전년 같은 기간」 합계 (OEM 차트 툴팁 YoY 2026-12-03)
+// ============================================================
+
+/** 계열별 합계 묶음 — `sumsWithPrevYearSamePeriods` 의 입력·출력. */
+export interface PeriodSums {
+  total: number;
+  parts: Record<string, number>;
+}
+
+function addSums(points: readonly PeriodSums[]): PeriodSums {
+  const parts: Record<string, number> = {};
+  let total = 0;
+  for (const p of points) {
+    total += p.total;
+    for (const [k, v] of Object.entries(p.parts)) parts[k] = (parts[k] ?? 0) + v;
+  }
+  return { total, parts };
+}
+
+/**
+ * 연간 툴팁 YoY 의 비교 기준 — 월(`YYYY-MM`)·분기(`YYYY-Qn`) 점을 연도별로 묶어
+ * 「올해 있는 기간」 합계(cur)와 「전년의 같은 기간」 합계(prev)를 돌려준다. key = 올해 연도('YYYY').
+ *
+ * 진행 연도(1~10월)를 전년 1~12월과 비교하지 않도록 전년도 같은 달(분기)만 더한다.
+ * 올해 있는 기간이 전년에 하나라도 없으면 그 해는 결과에서 뺀다 —
+ * 데이터 첫 해가 부분 연도일 때 그 다음 해가 부분 연도와 비교되는 것도 같이 막는다.
+ */
+export function sumsWithPrevYearSamePeriods(
+  points: readonly ({ period: string } & PeriodSums)[]
+): Map<string, { cur: PeriodSums; prev: PeriodSums }> {
+  const byPeriod = new Map(points.map((p) => [p.period, p]));
+  const subsByYear = new Map<string, Set<string>>();
+  for (const p of points) {
+    const y = periodYear(p.period);
+    if (!subsByYear.has(y)) subsByYear.set(y, new Set());
+    subsByYear.get(y)!.add(p.period.slice(4)); // '-MM' · '-Qn'
+  }
+  const out = new Map<string, { cur: PeriodSums; prev: PeriodSums }>();
+  for (const [y, subs] of subsByYear) {
+    const prevY = String(parseInt(y, 10) - 1);
+    const cur = [...subs].map((s) => byPeriod.get(y + s)).filter((p) => p != null);
+    const prev = [...subs].map((s) => byPeriod.get(prevY + s)).filter((p) => p != null);
+    if (prev.length !== subs.size) continue;
+    out.set(y, { cur: addSums(cur), prev: addSums(prev) });
+  }
+  return out;
+}
+
+/**
+ * 툴팁 YoY 의 전년 값 — 점(`period`)마다 비교할 전년 합계. 비교할 수 없으면 키가 없다.
+ * - `sub` 없음: 월·분기·완결 연도 점 → 전년 동기 점 그대로(`prevYearKey`)
+ * - `sub` 있음: 연간 점(`YYYY`·`YYYY YTD`) → 그 해를 이루는 월·분기 점으로 전년 같은 기간만 더한 값
+ */
+export function prevSumsByPeriod(
+  points: readonly ({ period: string } & PeriodSums)[],
+  sub?: readonly ({ period: string } & PeriodSums)[]
+): Map<string, PeriodSums> {
+  const out = new Map<string, PeriodSums>();
+  if (sub) {
+    const sums = sumsWithPrevYearSamePeriods(sub);
+    for (const p of points) {
+      const prev = sums.get(periodYear(p.period))?.prev;
+      if (prev) out.set(p.period, prev);
+    }
+    return out;
+  }
+  const byPeriod = new Map(points.map((p) => [p.period, p]));
+  for (const p of points) {
+    const key = prevYearKey(p.period);
+    const prev = key != null ? byPeriod.get(key) : undefined;
+    if (prev) out.set(p.period, prev);
+  }
+  return out;
 }

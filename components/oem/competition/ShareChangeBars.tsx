@@ -25,6 +25,7 @@ import {
 } from 'recharts';
 import { TOOLTIP_CONTENT_STYLE } from '@/components/charts/chartTheme';
 import { LegendRow } from '@/components/charts/ChartLegend';
+import { PpTail, YoyTail } from '@/components/charts/YoyTail';
 import {
   DATA_LABEL_STYLE,
   GRID_STROKE_OPACITY,
@@ -38,7 +39,6 @@ import {
   ChartCard,
   EmptyChart,
   fmtLevel,
-  fmtPct,
   fmtPp,
   rivalColor,
   SegmentedToggle,
@@ -281,10 +281,11 @@ function ShareTooltip({
       <div className="font-medium">{row.model}</div>
       <div className="text-muted-foreground">
         판매 {row.prevSales !== null ? `${fmtFull(Math.round(row.prevSales))}대 → ` : ''}
-        {fmtFull(row.sales)}대 · YoY {fmtPct(row.yoyPct)}
+        {fmtFull(row.sales)}대<YoyTail pct={row.yoyPct} />
       </div>
       <div className="text-muted-foreground">
-        점유율 {fmtLevel(row.prev)} → {fmtLevel(row.cur)} {fmtPp(row.delta)}
+        점유율 {fmtLevel(row.prev)} → {fmtLevel(row.cur)}
+        <PpTail pp={row.delta} />
       </div>
     </div>
   );

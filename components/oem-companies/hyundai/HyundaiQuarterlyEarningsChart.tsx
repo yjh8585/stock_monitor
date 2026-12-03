@@ -116,6 +116,7 @@ export default function HyundaiQuarterlyEarningsChart({
         ) : (
           <InnerAnnual
             data={annual}
+            quarterly={data}
             revenueKey={revenueKey}
             currency={currency}
             allowNegativeMargin={allowNegativeMargin}

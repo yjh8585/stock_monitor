@@ -1,6 +1,6 @@
 'use client';
 
-import { useState } from 'react';
+import { useMemo, useState } from 'react';
 import {
   Bar,
   BarChart,
@@ -13,7 +13,9 @@ import {
   YAxis,
 } from 'recharts';
 import { TOOLTIP_CONTENT_STYLE } from '@/components/charts/chartTheme';
+import { withYoy } from '@/components/charts/YoyTail';
 import { useChartHeight } from '@/lib/useChartHeight';
+import { prevYearComparables, unitsYoy } from '@/lib/yoy';
 import type { KgRegionSeriesPoint } from '@/lib/oem-companies/kg-mobility/aggregate';
 import { DATA_LABEL_STYLE, GRID_STROKE_OPACITY } from '../common/chartStyle';
 import { useHiddenSeries } from '../common/useHiddenSeries';
@@ -42,6 +44,9 @@ function fmtTotalLabel(value: unknown): string {
   return n.toLocaleString('ko-KR');
 }
 
+/** 차트 행 — 원 점 + 계열별 YoY(툴팁 꼬리용). */
+type ChartRow = KgRegionSeriesPoint & { yoy: Record<string, number | null> };
+
 /** 내수/수출 stacked bar — 합계 line 제거, Tooltip에 비중(%) 표시.
  *  Legend 클릭으로 시리즈 hide/show 토글 (#1). */
 export default function KgDomesticExportSplitInner({ monthly, annual }: Props) {
@@ -49,7 +54,33 @@ export default function KgDomesticExportSplitInner({ monthly, annual }: Props) {
   const height = useChartHeight(240, 280, 320);
   const { isHidden, legendProps } = useHiddenSeries();
 
-  const data = mode === 'year' ? annual : monthly;
+  // 전년 비교값 — 월: 전년 동월 · 연: 전년 같은 달까지(진행 연도를 전년 1~12월과 견주지 않는다)
+  const cmp = useMemo(
+    () =>
+      prevYearComparables(
+        monthly.map((p) => ({
+          period: p.period,
+          values: { domestic: p.domestic, export: p.export, total: p.total },
+        }))
+      ),
+    [monthly]
+  );
+
+  const data = useMemo<ChartRow[]>(
+    () =>
+      (mode === 'year' ? annual : monthly).map((d) => {
+        const prev =
+          mode === 'year' ? cmp.byYear.get(d.period.slice(0, 4)) : cmp.bySub.get(d.period);
+        return {
+          ...d,
+          yoy: {
+            domestic: unitsYoy(d.domestic, prev?.domestic),
+            export: unitsYoy(d.export, prev?.export),
+          },
+        };
+      }),
+    [mode, monthly, annual, cmp]
+  );
 
   return (
     <div>
@@ -107,9 +138,14 @@ export default function KgDomesticExportSplitInner({ monthly, annual }: Props) {
             contentStyle={TOOLTIP_CONTENT_STYLE}
             formatter={(value, name, item) => {
               const v = Number(value ?? 0);
-              const total = (item?.payload as KgRegionSeriesPoint | undefined)?.total ?? 0;
+              const row = item?.payload as ChartRow | undefined;
+              const total = row?.total ?? 0;
               const pct = total > 0 ? (v / total) * 100 : 0;
-              return [`${v.toLocaleString('ko-KR')}대 (${pct.toFixed(1)}%)`, String(name)];
+              const yoy = row?.yoy[String(item?.dataKey)];
+              return [
+                withYoy(`${v.toLocaleString('ko-KR')}대 (${pct.toFixed(1)}%)`, yoy),
+                String(name),
+              ];
             }}
             itemSorter={(item) => -(item.value as number)}
           />

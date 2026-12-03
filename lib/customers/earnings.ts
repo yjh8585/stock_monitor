@@ -152,6 +152,7 @@ export function ytdAnnualPoint(
     : undefined;
   return {
     period_label: `${year} YTD(${lastQ === 1 ? '1분기' : `1~${lastQ}분기`})`,
+    is_ytd: true,
     ...(origin ? { origin } : {}),
     fiscal_year: year,
     fiscal_quarter: null,

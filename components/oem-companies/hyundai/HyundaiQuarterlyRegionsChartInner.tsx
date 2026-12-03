@@ -13,6 +13,7 @@ import {
   YAxis,
 } from 'recharts';
 import { TOOLTIP_CONTENT_STYLE } from '@/components/charts/chartTheme';
+import { YoyTail } from '@/components/charts/YoyTail';
 import { OEM_COLORS } from '@/components/oem/helpers';
 import { useChartHeight } from '@/lib/useChartHeight';
 import type { HyundaiQuarterlyRegionPoint } from '@/lib/types';
@@ -88,8 +89,6 @@ export default function HyundaiQuarterlyRegionsChartInner({ data, unit = DEFAULT
     const yoy = new Map(data.filter((d) => d.yoy).map((d) => [d.period_label, d]));
     return { regions: names, chartData: rows, yoyByLabel: yoy };
   }, [data, hidden]);
-  const fmtYoy = (v: number | null | undefined) =>
-    v == null ? '' : ` · YoY ${v > 0 ? '+' : ''}${v.toFixed(1)}%`;
 
   return (
     <ResponsiveContainer width="100%" height={height}>
@@ -121,7 +120,11 @@ export default function HyundaiQuarterlyRegionsChartInner({ data, unit = DEFAULT
             const pct = total > 0 ? (v / total) * 100 : 0;
             const yoy = yoyByLabel.get(p?.period_label ?? '')?.yoy?.regions[String(name)];
             return [
-              `${v.toLocaleString('ko-KR')}${unit.label} (${pct.toFixed(1)}%)${fmtYoy(yoy)}`,
+              <span key="v">
+                {v.toLocaleString('ko-KR')}
+                {unit.label} ({pct.toFixed(1)}%)
+                <YoyTail pct={yoy} />
+              </span>,
               String(name),
             ];
           }}
@@ -129,7 +132,13 @@ export default function HyundaiQuarterlyRegionsChartInner({ data, unit = DEFAULT
             // YoY 가 있는 차트만 머리에 합계·비교 기간을 붙인다(현대차 OEM 탭은 그대로).
             const d = yoyByLabel.get(String(label));
             if (!d?.yoy) return String(label);
-            return `${label} · 합계 ${d.total.toLocaleString('ko-KR')}${unit.label}${fmtYoy(d.yoy.total)} (${d.yoy.label} 대비)`;
+            return (
+              <span>
+                {label} · 합계 {d.total.toLocaleString('ko-KR')}
+                {unit.label}
+                <YoyTail pct={d.yoy.total} /> ({d.yoy.label} 대비)
+              </span>
+            );
           }}
           itemSorter={(item) => -(item.value as number)}
         />

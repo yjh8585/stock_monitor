@@ -12,7 +12,9 @@ import {
   YAxis,
 } from 'recharts';
 import { TOOLTIP_CONTENT_STYLE } from '@/components/charts/chartTheme';
+import { withPp } from '@/components/charts/YoyTail';
 import { useChartHeight } from '@/lib/useChartHeight';
+import { prevYearComparables, shareDiffPp } from '@/lib/yoy';
 import type { CompanyPtMixPoint } from '@/lib/types';
 import { GRID_STROKE_OPACITY } from '../common/chartStyle';
 import { useHiddenSeries } from '../common/useHiddenSeries';
@@ -47,9 +49,23 @@ interface ChartRow {
   FCEV: number;
   Multi: number;
   Unknown: number;
+  /** PT별 전년비(%p) — 툴팁 꼬리용. 비교할 전년 값이 없으면 null. */
+  pp: Partial<Record<PtKey, number | null>>;
 }
 
-function toPctRows(points: CompanyPtMixPoint[]): ChartRow[] {
+/** 전년 비교값(PT별 대수 + total). */
+type PrevValues = Record<string, number> | null | undefined;
+
+/** 전년 비중(%). 전년 값이 없거나 합계가 0 이면 null. */
+function prevShare(prev: PrevValues, key: PtKey): number | null {
+  if (!prev || !(prev.total > 0)) return null;
+  return ((prev[key] ?? 0) / prev.total) * 100;
+}
+
+function toPctRows(
+  points: CompanyPtMixPoint[],
+  prevOf: (p: CompanyPtMixPoint) => PrevValues
+): ChartRow[] {
   return points.map((p) => {
     const row: ChartRow = {
       period_label: p.period_label,
@@ -61,10 +77,13 @@ function toPctRows(points: CompanyPtMixPoint[]): ChartRow[] {
       FCEV: 0,
       Multi: 0,
       Unknown: 0,
+      pp: {},
     };
     if (p.total <= 0) return row;
+    const prev = prevOf(p);
     for (const { key } of PT_SERIES) {
       row[key] = (p[key] / p.total) * 100;
+      row.pp[key] = shareDiffPp(row[key], prevShare(prev, key));
     }
     return row;
   });
@@ -87,9 +106,28 @@ export default function StellantisNaPtMixChartInner({ quarterly, annual }: Props
   const height = useChartHeight(240, 280, 320);
   const { isHidden, legendProps } = useHiddenSeries();
 
+  // 전년 비교값 — 분기: 전년 동분기 · 연: 전년 같은 분기까지
+  // (연간 라벨에 YTD 표시가 없어 진행 연도가 전년 4분기 전체와 견줘지지 않게 분기로 자른다)
+  const cmp = useMemo(
+    () =>
+      prevYearComparables(
+        quarterly.map((p) => ({
+          period: p.period,
+          values: Object.fromEntries([
+            ...PT_SERIES.map(({ key }) => [key, p[key]] as const),
+            ['total', p.total] as const,
+          ]),
+        }))
+      ),
+    [quarterly]
+  );
+
   const data = useMemo<ChartRow[]>(
-    () => toPctRows(mode === 'year' ? annual : quarterly),
-    [mode, quarterly, annual]
+    () =>
+      toPctRows(mode === 'year' ? annual : quarterly, (p) =>
+        mode === 'year' ? cmp.byYear.get(p.period.slice(0, 4)) : cmp.bySub.get(p.period)
+      ),
+    [mode, quarterly, annual, cmp]
   );
   const ptOrder = useMemo(
     () => sortPtByTotal(mode === 'year' ? annual : quarterly),
@@ -161,7 +199,11 @@ export default function StellantisNaPtMixChartInner({ quarterly, annual }: Props
             width={60}
           />
           <Tooltip
-            formatter={(v, name) => [`${Number(v).toFixed(1)}%`, String(name)]}
+            formatter={(v, name, item) => {
+              const row = item?.payload as ChartRow | undefined;
+              const pp = row?.pp[String(item?.dataKey) as PtKey];
+              return [withPp(`${Number(v).toFixed(1)}%`, pp), String(name)];
+            }}
             itemSorter={(item) => -(item.value as number)}
             contentStyle={TOOLTIP_CONTENT_STYLE}
           />

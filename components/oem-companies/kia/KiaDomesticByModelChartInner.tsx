@@ -14,8 +14,10 @@ import {
   YAxis,
 } from 'recharts';
 import { TOOLTIP_CONTENT_STYLE_SM } from '@/components/charts/chartTheme';
+import { withYoy } from '@/components/charts/YoyTail';
 import { OEM_COLORS } from '@/components/oem/helpers';
 import { useChartHeight } from '@/lib/useChartHeight';
+import { prevYearComparables, unitsYoy } from '@/lib/yoy';
 import type { KiaDomesticByModelPoint } from '@/lib/oem-companies/kia/aggregate';
 import { DATA_LABEL_STYLE, GRID_STROKE_OPACITY } from '../common/chartStyle';
 import { useHiddenSeries } from '../common/useHiddenSeries';
@@ -41,6 +43,27 @@ function fmtTotalLabel(value: unknown): string {
   if (n >= 1_000_000) return `${(n / 1_000_000).toFixed(2)}M`;
   if (n >= 10_000) return `${(n / 10_000).toFixed(1)}만`;
   return n.toLocaleString('ko-KR');
+}
+
+/** 툴팁 YoY 용 — 행 밖 전년 비교값(모델별 대수 + total). */
+type PrevValues = Record<string, number> | null | undefined;
+
+/** 화면 행(TOP12 + Others) 기준 YoY. Others 의 전년 값은 TOP12 밖 모델 합이다. */
+function rowYoy(
+  d: KiaDomesticByModelPoint,
+  names: string[],
+  othersSum: number,
+  prev: PrevValues
+): Record<string, number | null> {
+  let prevOthers = 0;
+  for (const [name, v] of Object.entries(prev ?? {})) {
+    if (name !== 'total' && !names.includes(name)) prevOthers += v;
+  }
+  return {
+    ...Object.fromEntries(names.map((n) => [n, unitsYoy(d.models[n] ?? 0, prev?.[n])])),
+    Others: unitsYoy(othersSum, prev ? prevOthers : null),
+    total: unitsYoy(d.total, prev?.total),
+  };
 }
 
 /** 전 기간 합계 큰 순으로 모델 정렬. */
@@ -69,6 +92,15 @@ export default function KiaDomesticByModelChartInner({
   const data = mode === 'year' ? annual : monthly;
   const showLabels = !(hideLabelsOnMonth && mode === 'month');
 
+  // 전년 비교값 — 월: 전년 동월 · 연: 전년 같은 달까지(진행 연도 YTD 를 전년 1~12월과 견주지 않는다)
+  const cmp = useMemo(
+    () =>
+      prevYearComparables(
+        monthly.map((p) => ({ period: p.period, values: { ...p.models, total: p.total } }))
+      ),
+    [monthly]
+  );
+
   const { models, chartData } = useMemo(() => {
     const names = sortModelsByTotal(data, 12);
     const rows = data.map((d) => {
@@ -78,17 +110,19 @@ export default function KiaDomesticByModelChartInner({
         if (!names.includes(name)) othersSum += v;
       }
       const base = Object.fromEntries(names.map((n) => [n, d.models[n] ?? 0]));
+      const prev = mode === 'year' ? cmp.byYear.get(d.period.slice(0, 4)) : cmp.bySub.get(d.period);
       return {
         period_label: d.period_label,
         total: d.total,
         ...base,
         Others: othersSum,
+        yoy: rowYoy(d, names, othersSum, prev),
       };
     });
     const finalNames = [...names];
     if (rows.some((r) => (r.Others as number) > 0)) finalNames.push('Others');
     return { models: finalNames, chartData: rows };
-  }, [data]);
+  }, [data, mode, cmp]);
 
   return (
     <div>
@@ -149,9 +183,16 @@ export default function KiaDomesticByModelChartInner({
             contentStyle={TOOLTIP_CONTENT_STYLE_SM}
             formatter={(value, name, item) => {
               const v = Number(value ?? 0);
-              const total = Number((item?.payload as { total?: number } | undefined)?.total ?? 0);
+              const row = item?.payload as
+                | { total?: number; yoy?: Record<string, number | null> }
+                | undefined;
+              const total = Number(row?.total ?? 0);
               const pct = total > 0 ? (v / total) * 100 : 0;
-              return [`${v.toLocaleString('ko-KR')}대 (${pct.toFixed(1)}%)`, String(name)];
+              const yoy = row?.yoy?.[String(item?.dataKey)];
+              return [
+                withYoy(`${v.toLocaleString('ko-KR')}대 (${pct.toFixed(1)}%)`, yoy),
+                String(name),
+              ];
             }}
             itemSorter={(item) => -(item.value as number)}
           />

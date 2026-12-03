@@ -30,9 +30,12 @@ import {
   aggregateTopModels,
   attachPowertrains,
   listFactoryCodes,
+  listFactoryModelMixCompleteYears,
   listFactoryModelMixYears,
   normalizeProgramCode,
+  prevSumsByPeriod,
   summarizeIRComparison,
+  sumsWithPrevYearSamePeriods,
 } from './aggregate';
 
 function row(opts: {
@@ -217,6 +220,41 @@ describe('listFactoryCodes / listFactoryModelMixYears', () => {
     const withPtRows = withPt(rows);
     expect(listFactoryCodes(withPtRows)).toEqual(['HMI', 'HMMA']);
     expect(listFactoryModelMixYears(withPtRows)).toEqual(['2024', '2025']);
+  });
+
+  it('완결 연도 = 해외 공장 월 자료가 1~12월 다 있는 해만(첫해 중간 시작·진행 연도 제외)', () => {
+    const rows: HyundaiSaleRow[] = [];
+    // 2023: 7~12월만(데이터 첫해) · 2024: 1~12월 · 2025: 1~10월(진행 연도)
+    for (let m = 7; m <= 12; m++)
+      rows.push(
+        row({
+          period: `2023-${String(m).padStart(2, '0')}`,
+          factory: 'HMI',
+          model: 'A',
+          units: 100,
+        })
+      );
+    for (let m = 1; m <= 12; m++)
+      rows.push(
+        row({
+          period: `2024-${String(m).padStart(2, '0')}`,
+          factory: 'HMI',
+          model: 'A',
+          units: 100,
+        })
+      );
+    for (let m = 1; m <= 10; m++)
+      rows.push(
+        row({
+          period: `2025-${String(m).padStart(2, '0')}`,
+          factory: 'HMI',
+          model: 'A',
+          units: 100,
+        })
+      );
+    // 국내(factory='') 12월은 해외 공장 판정에 섞이지 않는다
+    rows.push(row({ period: '2025-12', model: 'C', units: 100 }));
+    expect(listFactoryModelMixCompleteYears(withPt(rows))).toEqual(['2024']);
   });
 });
 
@@ -857,5 +895,65 @@ describe('aggregateHyundaiQuarterlyRegions', () => {
   it('데이터 없으면 빈 배열', () => {
     const out = aggregateHyundaiQuarterlyRegions([]);
     expect(out).toEqual([]);
+  });
+});
+
+describe('sumsWithPrevYearSamePeriods — 연간 툴팁 YoY 의 전년 같은 기간', () => {
+  const pt = (period: string, total: number, parts: Record<string, number> = {}) => ({
+    period,
+    total,
+    parts,
+  });
+
+  it('진행 연도는 전년의 같은 달까지만 더한다(1~2월 vs 전년 1~2월, 전년 12월 제외)', () => {
+    const out = sumsWithPrevYearSamePeriods([
+      pt('2025-01', 100, { A: 60, B: 40 }),
+      pt('2025-02', 100, { A: 50, B: 50 }),
+      pt('2025-12', 900, { A: 900 }),
+      pt('2026-01', 120, { A: 70, B: 50 }),
+      pt('2026-02', 130, { A: 80, B: 50 }),
+    ]);
+    const y = out.get('2026');
+    expect(y?.prev).toEqual({ total: 200, parts: { A: 110, B: 90 } });
+    expect(y?.cur).toEqual({ total: 250, parts: { A: 150, B: 100 } });
+  });
+
+  it('전년에 같은 기간이 하나라도 없으면 그 해는 뺀다(첫 해 부분 연도와 비교 금지)', () => {
+    const out = sumsWithPrevYearSamePeriods([
+      pt('2025-11', 10),
+      pt('2025-12', 10),
+      pt('2026-01', 10),
+      pt('2026-11', 10),
+      pt('2026-12', 10),
+    ]);
+    expect(out.has('2026')).toBe(false);
+    expect(out.has('2025')).toBe(false);
+  });
+
+  it('분기 키(YYYY-Qn)도 같은 분기끼리 묶는다', () => {
+    const out = sumsWithPrevYearSamePeriods([
+      pt('2025-Q1', 5, { 미국: 3 }),
+      pt('2025-Q2', 7, { 미국: 4 }),
+      pt('2026-Q1', 6, { 미국: 2 }),
+    ]);
+    expect(out.get('2026')?.prev).toEqual({ total: 5, parts: { 미국: 3 } });
+  });
+});
+
+describe('prevSumsByPeriod — 툴팁 YoY 의 전년 값', () => {
+  const pt = (period: string, total: number) => ({ period, total, parts: { A: total } });
+
+  it('월 점은 전년 동월 점 그대로 · 전년 동월이 없으면 키 없음', () => {
+    const out = prevSumsByPeriod([pt('2025-03', 40), pt('2026-03', 50), pt('2026-04', 60)]);
+    expect(out.get('2026-03')?.total).toBe(40);
+    expect(out.has('2026-04')).toBe(false);
+  });
+
+  it('연간 점 + 월 점(sub) → YTD 는 전년 같은 달까지만', () => {
+    const monthly = [pt('2025-01', 10), pt('2025-02', 20), pt('2025-03', 30), pt('2026-01', 15)];
+    const annual = [pt('2025', 60), pt('2026 YTD', 15)];
+    const out = prevSumsByPeriod(annual, monthly);
+    expect(out.get('2026 YTD')?.total).toBe(10);
+    expect(out.has('2025')).toBe(false);
   });
 });

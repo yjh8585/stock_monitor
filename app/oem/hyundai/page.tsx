@@ -107,6 +107,7 @@ export default async function HyundaiPage() {
       <HyundaiFactoryModelMixChart
         dataByYear={data.factoryModelMixByYear}
         availableYears={data.factoryModelMixYears}
+        completeYears={data.factoryModelMixCompleteYears}
         latestYearLabel={data.kpi.latestYearLabel}
       />
 

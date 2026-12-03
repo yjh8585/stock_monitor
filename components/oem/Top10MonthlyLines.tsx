@@ -16,6 +16,8 @@ import { TOOLTIP_CONTENT_STYLE } from '@/components/charts/chartTheme';
 import type { OemSalesGroupMonth } from '@/lib/types';
 import { GRID_STROKE_OPACITY } from '@/components/oem-companies/common/chartStyle';
 import ClickableLegend from '@/components/charts/ClickableLegend';
+import { withYoy } from '@/components/charts/YoyTail';
+import { prevYearYm, unitsYoy } from '@/lib/yoy';
 import { fmtFull, fmtUnits, shortenOemName, sumByGroup, ymLabel, OEM_COLORS } from './helpers';
 
 interface Props {
@@ -23,6 +25,7 @@ interface Props {
 }
 
 const TOP_N = 10;
+const YOY_SUFFIX = '_yoy'; // 행에 싣는 전년 동월 대비 키 꼬리
 
 /** TOP10 OEM 월별 판매량 멀티라인 차트 (X=YYYY.MM)
  *  - 범례 차트 위, 판매량 큰 순(왼쪽부터)
@@ -39,7 +42,7 @@ export default function Top10MonthlyLines({ groupMonth }: Props) {
 
     const labelMap = new Map(top10.map((g) => [g, shortenOemName(g)]));
     const labels = top10.map((g) => labelMap.get(g)!);
-    const byYm = new Map<number, Record<string, number | string>>();
+    const byYm = new Map<number, Record<string, number | string | null>>();
     for (const r of groupMonth) {
       if (!top10Set.has(r.oem_group)) continue;
       const lbl = labelMap.get(r.oem_group)!;
@@ -47,6 +50,16 @@ export default function Top10MonthlyLines({ groupMonth }: Props) {
         byYm.set(r.year_month, { ym: r.year_month, label: ymLabel(r.year_month) });
       }
       byYm.get(r.year_month)![lbl] = r.sales;
+    }
+    // 툴팁 YoY(전년 동월) — 0 채우기 전에 잰다(없는 달을 0대로 보고 ▼100% 를 만들지 않게)
+    for (const [ym, row] of byYm) {
+      const prev = byYm.get(prevYearYm(ym));
+      for (const g of labels) {
+        row[g + YOY_SUFFIX] = unitsYoy(
+          row[g] as number | undefined,
+          prev?.[g] as number | undefined
+        );
+      }
     }
     const data = [...byYm.values()].sort((a, b) => Number(a.ym) - Number(b.ym));
     for (const row of data) {
@@ -83,7 +96,11 @@ export default function Top10MonthlyLines({ groupMonth }: Props) {
           <XAxis dataKey="label" className="text-sm" tick={{ fontSize: 14 }} interval={5} />
           <YAxis tickFormatter={(v) => fmtUnits(v)} className="text-sm" width={60} />
           <Tooltip
-            formatter={(v, name) => [fmtFull(Number(v)) + ' 대', String(name)]}
+            formatter={(v, name, item) => {
+              const row = item?.payload as Record<string, number | null> | undefined;
+              const yoy = row?.[String(item?.dataKey) + YOY_SUFFIX];
+              return [withYoy(fmtFull(Number(v)) + ' 대', yoy), String(name)];
+            }}
             itemSorter={(item) => -(item.value as number)}
             contentStyle={TOOLTIP_CONTENT_STYLE}
           />

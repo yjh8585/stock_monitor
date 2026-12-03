@@ -15,6 +15,8 @@ import {
 import { TOOLTIP_CONTENT_STYLE } from '@/components/charts/chartTheme';
 import type { OemSalesGroupPtMonth, PowerTrain } from '@/lib/types';
 import { GRID_STROKE_OPACITY } from '@/components/oem-companies/common/chartStyle';
+import { withPp } from '@/components/charts/YoyTail';
+import { prevYearYm, shareDiffPp } from '@/lib/yoy';
 import { ymLabel, PT_COLORS, PT_ORDER } from './helpers';
 
 interface Props {
@@ -26,6 +28,7 @@ interface Props {
  */
 const PT_VISIBLE: PowerTrain[] = PT_ORDER.filter((p) => p !== 'Other') as PowerTrain[];
 const YM_START = 202101; // 2020년은 PowerTrain 분류 노이즈 많아 제외 — 2021년부터 표시
+const PP_SUFFIX = '_pp'; // 행에 싣는 전년 동월 대비 %p 키 꼬리
 
 export default function PowertrainMix({ groupPtMonth }: Props) {
   const h = useChartHeight(200, 260, 320);
@@ -41,12 +44,22 @@ export default function PowertrainMix({ groupPtMonth }: Props) {
     }
 
     const sorted = [...byYm.entries()].sort((a, b) => a[0] - b[0]);
-    return sorted.map(([ym, ptMap]) => {
+    const shareByYm = new Map<number, Record<string, number>>();
+    for (const [ym, ptMap] of sorted) {
       const total = [...ptMap.values()].reduce((a, b) => a + b, 0);
-      const row: Record<string, number | string> = { ym, label: ymLabel(ym) };
+      const shares: Record<string, number> = {};
+      for (const pt of PT_VISIBLE)
+        shares[pt] = total > 0 ? ((ptMap.get(pt) ?? 0) / total) * 100 : 0;
+      shareByYm.set(ym, shares);
+    }
+    // 툴팁: 전년 동월 비중과의 차이(%p) 를 `${pt}${PP_SUFFIX}` 로 싣는다(2021년은 전년이 없어 생략)
+    return sorted.map(([ym]) => {
+      const shares = shareByYm.get(ym)!;
+      const prev = shareByYm.get(prevYearYm(ym));
+      const row: Record<string, number | string | null> = { ym, label: ymLabel(ym) };
       for (const pt of PT_VISIBLE) {
-        const sales = ptMap.get(pt) ?? 0;
-        row[pt] = total > 0 ? (sales / total) * 100 : 0;
+        row[pt] = shares[pt];
+        row[pt + PP_SUFFIX] = shareDiffPp(shares[pt], prev?.[pt]);
       }
       return row;
     });
@@ -71,7 +84,11 @@ export default function PowertrainMix({ groupPtMonth }: Props) {
           <XAxis dataKey="label" className="text-sm" tick={{ fontSize: 14 }} interval={5} />
           <YAxis tickFormatter={(v) => `${(v * 100).toFixed(0)}%`} className="text-sm" width={50} />
           <Tooltip
-            formatter={(v, name) => [`${Number(v).toFixed(1)}%`, String(name)]}
+            formatter={(v, name, item) => {
+              const row = item?.payload as Record<string, number | null> | undefined;
+              const pp = row?.[String(item?.dataKey) + PP_SUFFIX];
+              return [withPp(`${Number(v).toFixed(1)}%`, pp), String(name)];
+            }}
             itemSorter={(item) => -(item.value as number)}
             contentStyle={TOOLTIP_CONTENT_STYLE}
           />

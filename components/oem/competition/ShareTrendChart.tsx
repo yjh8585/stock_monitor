@@ -20,10 +20,12 @@ import {
 } from 'recharts';
 import { TOOLTIP_CONTENT_STYLE } from '@/components/charts/chartTheme';
 import { LegendRow } from '@/components/charts/ChartLegend';
+import { withPp } from '@/components/charts/YoyTail';
 import { GRID_STROKE_OPACITY } from '@/components/oem-companies/common/chartStyle';
 import { useHiddenSeries } from '@/components/oem-companies/common/useHiddenSeries';
 import type { CompetitionMarket, ModelShareTrend } from '@/lib/oem-competition/types';
 import { useChartHeight } from '@/lib/useChartHeight';
+import { prevYearYm, shareDiffPp } from '@/lib/yoy';
 import {
   ChartCard,
   EmptyChart,
@@ -45,6 +47,9 @@ interface LineMeta {
 }
 
 type TrendRow = Record<string, number | null> & { ym: number };
+
+/** 시리즈 키 → 그 시리즈의 전년비(%p) 칸 키. */
+const ppKey = (key: string) => `${key}_pp`;
 
 function buildTrend(
   series: ModelShareTrend[],
@@ -71,7 +76,10 @@ function buildTrend(
   const rows: TrendRow[] = months.map((ym) => {
     const row: TrendRow = { ym };
     lines.forEach((l, i) => {
-      row[l.key] = lookups[i].get(ym) ?? null;
+      const cur = lookups[i].get(ym) ?? null;
+      row[l.key] = cur;
+      // 툴팁 전년비 — 12개월 전 점(같은 달까지 12개월 누계)과의 %p 차이. 없으면 null 로 꼬리 생략.
+      row[ppKey(l.key)] = shareDiffPp(cur, lookups[i].get(prevYearYm(ym)));
     });
     return row;
   });
@@ -166,9 +174,11 @@ export default function ShareTrendChart({ market }: { market: CompetitionMarket 
             cursor={{ strokeDasharray: '3 3' }}
             labelFormatter={(label) => `${fmtYmFull(Number(label))}까지 12개월`}
             filterNull={false}
-            formatter={(value, name) =>
-              value == null ? ['데이터 없음', name] : [fmtLevel(Number(value)), name]
-            }
+            formatter={(value, name, item) => {
+              if (value == null) return ['데이터 없음', name];
+              const row = item?.payload as TrendRow | undefined;
+              return [withPp(fmtLevel(Number(value)), row?.[ppKey(String(item?.dataKey))]), name];
+            }}
           />
           {lines.map((l) => (
             <Line

@@ -18,6 +18,7 @@ import {
 } from 'recharts';
 import { TOOLTIP_CONTENT_STYLE } from '@/components/charts/chartTheme';
 import { OEM_COLORS } from '@/components/charts/palette';
+import { withYoy } from '@/components/charts/YoyTail';
 import { useChartHeight } from '@/lib/useChartHeight';
 import type { CompanyTimeSeriesPoint } from '@/lib/types';
 import { DATA_LABEL_STYLE, GRID_STROKE_OPACITY, Y_AXIS_PADDED_DOMAIN } from './chartStyle';
@@ -74,7 +75,10 @@ function fmtBarLabel(value: unknown): string {
   return n.toLocaleString('ko-KR');
 }
 
-/** YoY % 라벨 (Tooltip 보조). */
+/**
+ * 「YoY」 이름의 계열 값(그 자체가 증감률) 표시용. 판매량 뒤에 붙는 YoY 꼬리는 공용 `withYoy` 가 맡는다.
+ * (2026-12-03 기준 이 파일엔 「YoY」 계열이 없어 아래 분기는 실행되지 않는다 — 기존 분기라 그대로 둔다.)
+ */
 function fmtYoy(value: unknown): string {
   if (value == null || Number.isNaN(Number(value))) return '—';
   return `${Number(value).toFixed(1)}%`;
@@ -205,8 +209,7 @@ export default function CompanyTimeSeriesChartInner({
                 if (name === secondary.label)
                   return [`${fmtFull(Number(value))}대`, secondary.label];
                 const yoy = (item?.payload as CompanyTimeSeriesPoint | undefined)?.yoy_pct;
-                const yoyText = yoy == null ? '' : ` (YoY ${fmtYoy(yoy)})`;
-                return [`${fmtFull(Number(value))}대${yoyText}`, primaryLabel];
+                return [withYoy(`${fmtFull(Number(value))}대`, yoy), primaryLabel];
               }}
             />
             <Legend
@@ -284,8 +287,7 @@ export default function CompanyTimeSeriesChartInner({
                 const label = String(name);
                 if (label === 'YoY') return [fmtYoy(value), label];
                 const yoy = (item?.payload as CompanyTimeSeriesPoint | undefined)?.yoy_pct;
-                const yoyText = yoy == null ? '' : ` (YoY ${fmtYoy(yoy)})`;
-                return [`${fmtFull(Number(value))}대${yoyText}`, seriesLabel];
+                return [withYoy(`${fmtFull(Number(value))}대`, yoy), seriesLabel];
               }}
             />
             <Bar dataKey="sales" name={seriesLabel} fill="#2563eb" radius={[3, 3, 0, 0]}>
@@ -322,8 +324,7 @@ export default function CompanyTimeSeriesChartInner({
               contentStyle={TOOLTIP_CONTENT_STYLE}
               formatter={(value, _name, item) => {
                 const yoy = (item?.payload as CompanyTimeSeriesPoint | undefined)?.yoy_pct;
-                const yoyText = yoy == null ? '' : ` (YoY ${fmtYoy(yoy)})`;
-                return [`${fmtFull(Number(value))}대${yoyText}`, seriesLabel];
+                return [withYoy(`${fmtFull(Number(value))}대`, yoy), seriesLabel];
               }}
             />
             <Area

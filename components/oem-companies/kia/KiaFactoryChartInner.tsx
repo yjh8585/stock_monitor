@@ -14,8 +14,10 @@ import {
   YAxis,
 } from 'recharts';
 import { TOOLTIP_CONTENT_STYLE } from '@/components/charts/chartTheme';
+import { withYoy } from '@/components/charts/YoyTail';
 import { OEM_COLORS } from '@/components/oem/helpers';
 import { useChartHeight } from '@/lib/useChartHeight';
+import { prevYearComparables, unitsYoy } from '@/lib/yoy';
 import type { FactoryMixPoint } from '@/lib/types';
 import { DATA_LABEL_STYLE, GRID_STROKE_OPACITY } from '../common/chartStyle';
 import { useHiddenSeries } from '../common/useHiddenSeries';
@@ -76,15 +78,31 @@ export default function KiaFactoryChartInner({ monthly, annual, hideLabelsOnMont
   const data = mode === 'year' ? annual : monthly;
   const showTotalLabels = !(hideLabelsOnMonth && mode === 'month');
 
+  // 전년 비교값 — 월: 전년 동월 · 연: 전년 같은 달까지(진행 연도 YTD 를 전년 1~12월과 견주지 않는다)
+  const cmp = useMemo(
+    () =>
+      prevYearComparables(
+        monthly.map((p) => ({ period: p.period, values: { ...p.factories, total: p.total } }))
+      ),
+    [monthly]
+  );
+
   const { factories, chartData } = useMemo(() => {
     const names = sortFactoriesByTotal(data);
-    const rows = data.map((d) => ({
-      period_label: d.period_label,
-      total: d.total,
-      ...Object.fromEntries(names.map((n) => [n, d.factories[n] ?? 0])),
-    }));
+    const rows = data.map((d) => {
+      const prev = mode === 'year' ? cmp.byYear.get(d.period.slice(0, 4)) : cmp.bySub.get(d.period);
+      return {
+        period_label: d.period_label,
+        total: d.total,
+        ...Object.fromEntries(names.map((n) => [n, d.factories[n] ?? 0])),
+        yoy: {
+          ...Object.fromEntries(names.map((n) => [n, unitsYoy(d.factories[n] ?? 0, prev?.[n])])),
+          total: unitsYoy(d.total, prev?.total),
+        } as Record<string, number | null>,
+      };
+    });
     return { factories: names, chartData: rows };
-  }, [data]);
+  }, [data, mode, cmp]);
 
   return (
     <div>
@@ -145,9 +163,16 @@ export default function KiaFactoryChartInner({ monthly, annual, hideLabelsOnMont
             contentStyle={TOOLTIP_CONTENT_STYLE}
             formatter={(value, name, item) => {
               const v = Number(value ?? 0);
-              const total = Number((item?.payload as { total?: number } | undefined)?.total ?? 0);
+              const row = item?.payload as
+                | { total?: number; yoy?: Record<string, number | null> }
+                | undefined;
+              const total = Number(row?.total ?? 0);
               const pct = total > 0 ? (v / total) * 100 : 0;
-              return [`${v.toLocaleString('ko-KR')}대 (${pct.toFixed(1)}%)`, String(name)];
+              const yoy = row?.yoy?.[String(item?.dataKey)];
+              return [
+                withYoy(`${v.toLocaleString('ko-KR')}대 (${pct.toFixed(1)}%)`, yoy),
+                String(name),
+              ];
             }}
             itemSorter={(item) => -(item.value as number)}
           />

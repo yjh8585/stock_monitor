@@ -9,6 +9,8 @@ interface Props {
   dataByYear: Record<string, FactoryModelMixPoint[]>;
   /** 가용 연도 목록 (오름차순). 드롭다운 옵션. */
   availableYears: string[];
+  /** 1~12월이 다 있는 완결 연도 — 툴팁 YoY 는 이 해끼리만(진행 연도·데이터 첫해 제외). */
+  completeYears: string[];
   /** 최근 완료 연도 라벨 (예: '2025년') — 카드 제목 기본 표시용. */
   latestYearLabel?: string;
 }
@@ -26,6 +28,7 @@ const InnerChart = dynamic(() => import('./HyundaiFactoryModelMixChartInner'), {
 export default function HyundaiFactoryModelMixChart({
   dataByYear,
   availableYears,
+  completeYears,
   latestYearLabel,
 }: Props) {
   if (availableYears.length === 0) return null;
@@ -42,7 +45,11 @@ export default function HyundaiFactoryModelMixChart({
         </CardTitle>
       </CardHeader>
       <CardContent>
-        <InnerChart dataByYear={dataByYear} availableYears={availableYears} />
+        <InnerChart
+          dataByYear={dataByYear}
+          availableYears={availableYears}
+          completeYears={completeYears}
+        />
         <p className="mt-2 px-1 text-[11px] leading-relaxed text-muted-foreground">
           출처: hyundai.com IR &middot; 해외 공장별 판매 엑셀 &middot; 모든 해외 공장 + 연도 선택
           가능. 데이터 없는 공장·CKD는 자동 제외. 막대 위 합계는 공장 전체 판매량.
