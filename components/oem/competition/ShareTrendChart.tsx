@@ -177,7 +177,10 @@ export default function ShareTrendChart({ market }: { market: CompetitionMarket 
             formatter={(value, name, item) => {
               if (value == null) return ['데이터 없음', name];
               const row = item?.payload as TrendRow | undefined;
-              return [withPp(fmtLevel(Number(value)), row?.[ppKey(String(item?.dataKey))]), name];
+              return [
+                withPp(fmtLevel(Number(value)), row?.[ppKey(String(item?.dataKey))], 'signal'),
+                name,
+              ];
             }}
           />
           {lines.map((l) => (

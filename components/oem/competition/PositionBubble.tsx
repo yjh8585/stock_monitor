@@ -393,7 +393,7 @@ function BubbleTooltip({
         {p.isTarget && <span className="ml-1 text-xs text-muted-foreground">대상</span>}
       </div>
       <div>
-        판매량 {fmtFull(p.sales)}대<YoyTail pct={p.yoy} />
+        판매량 {fmtFull(p.sales)}대<YoyTail pct={p.yoy} tone="signal" />
       </div>
       <div>경쟁군 내 점유율 {p.share.toFixed(1)}%</div>
     </div>

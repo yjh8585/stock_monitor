@@ -281,11 +281,11 @@ function ShareTooltip({
       <div className="font-medium">{row.model}</div>
       <div className="text-muted-foreground">
         판매 {row.prevSales !== null ? `${fmtFull(Math.round(row.prevSales))}대 → ` : ''}
-        {fmtFull(row.sales)}대<YoyTail pct={row.yoyPct} />
+        {fmtFull(row.sales)}대<YoyTail pct={row.yoyPct} tone="signal" />
       </div>
       <div className="text-muted-foreground">
         점유율 {fmtLevel(row.prev)} → {fmtLevel(row.cur)}
-        <PpTail pp={row.delta} />
+        <PpTail pp={row.delta} tone="signal" />
       </div>
     </div>
   );

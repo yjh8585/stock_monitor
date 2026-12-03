@@ -177,7 +177,7 @@ export default function CompetitorRankChart({ market }: { market: CompetitionMar
             formatter={(value, _name, item) => {
               const d = (item as { payload?: RankRow }).payload;
               // 툴팁만 OEM 공용 꼬리(▲빨강 ▼파랑). 막대 옆 YoY 라벨(신호등 색)은 그대로 둔다.
-              return [withYoy(`${fmtFull(Number(value))}대`, d?.yoyPct), '누계 판매'];
+              return [withYoy(`${fmtFull(Number(value))}대`, d?.yoyPct, 'signal'), '누계 판매'];
             }}
           />
           <Legend

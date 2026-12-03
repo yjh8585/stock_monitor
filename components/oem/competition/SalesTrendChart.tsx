@@ -167,7 +167,7 @@ export default function SalesTrendChart({ market }: SalesTrendChartProps) {
               if (value == null) return ['데이터 없음', name];
               const row = (item as { payload?: TrendRow }).payload;
               const yoy = row?.[String(item.dataKey) + YOY_SUFFIX];
-              return [withYoy(`${fmtFull(Number(value))}대`, yoy), name];
+              return [withYoy(`${fmtFull(Number(value))}대`, yoy, 'signal'), name];
             }}
           />
           {lines.map((l) => (
