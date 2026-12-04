@@ -866,7 +866,7 @@ GHA runner: sync_management_excel.py (apply)
 | 한세 분봉 | collect-hansae-intraday (KIS) | 5분 |
 | OEM 차종 경쟁 분석 | collect-oem-model-outlook (**핵심 차종 경쟁 분석 수집** — 핵심 차종 10종에 대해 MarkLines 판매 + `oem_competitor_set` 경쟁군 비교 + Perplexity 웹검색 + NHTSA 리콜 + Cox 재고일수를 Claude Sonnet 5 에 넣어 `oem_model_outlook` 적재. `PERPLEXITY_API_KEY` 미설정 시 **웹검색만 조용히 스킵하고 exit 0** — 실패가 아니라 분석 품질 저하로만 나타나 놓치기 쉽다. 회당 약 $0.73 → 연 $8.8) | 매월 21일 06:30 KST (`30 21 20 * *`) — 판매(MarkLines)·재고(Cox)가 월 1회 갱신이라 주 1회는 같은 숫자에 문장만 바뀌는 노이즈였다. 21일인 이유는 전월 판매와 Cox 수집(20일)이 끝난 뒤라서 |
 | OEM MarkLines Excel | sync-oem-excel · sync-oem-production-excel · sync-oem-china-excel — **2026-11-16 꺼짐**(약관 7조 9항 자동 다운로드 금지 · 다시 켜지 말 것). 대신 사용자가 브라우저로 받아 `import_marklines_manual.py`([oem-collection](./docs/oem-collection.md)) | 꺼짐 (매주 월 09:00 텔레그램 알림 · agents) |
-| OEM 우즈벡 | collect-uzbekistan-sales (uzavtosanoat 판매), collect-uzbekistan-production (stat.uz 차종별 생산, 텍스트+이미지 비전) | 매월 20·28일 |
+| OEM 우즈벡 | collect-uzbekistan-sales (uzavtosanoat 판매), collect-uzbekistan-production (stat.uz 차종별 생산, 텍스트+이미지 비전 → 2단계 UzDaily 중계 생산·판매) | 매월 20·28일 |
 | OEM 스텔란티스 | collect-stellantis-na-sales (prnewswire 미국 소매 판매), collect-stellantis-shipments-ir (**primary** — stellantis.com IR 홈페이지 분기 출하, Playwright), collect-stellantis-shipments (**보완** — SEC EDGAR 북미 도매 출하, IR 직접값 보존 가드) | IR: 1/4/7/10월 16·22·28일 · EDGAR: 2/5/8/11월 27일 |
 | 신차 재고 (Cox) | collect-cox-inventory (coxautoinc 브랜드별 재고일수, 차트 이미지 비전 판독) | 매월 20일 |
 | MarkLines 임시 조사 | marklines-adhoc-fetch — **2026-11-16 꺼짐**(위와 같은 이유) | 꺼짐 |

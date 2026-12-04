@@ -14,6 +14,7 @@ stat.uz 본문 형식(영문):
 """
 from __future__ import annotations
 
+import html as html_lib
 import re
 
 EN_MONTHS = {
@@ -100,3 +101,74 @@ def parse_models_en(text: str) -> dict[tuple[str, str], int]:
   if not found:
     found = pairs(r'([A-Za-z][A-Za-z0-9 ]*?)\s*:\s*([\d,]+)\b')
   return accumulate_models(found)
+
+
+# ── UzDaily(영문 뉴스) — 통계위·경제재정부 발표 중계 ─────────────────────────────
+# 문장이 자유롭다(「rising from 15,010 to 31,541」·「stood at two units」) → 차종 값은 LLM 이 뽑고
+# 여기선 「차종 합 = 기사 첫 문장의 승용 합계」가 정확히 맞을 때만 받는다(checked_models).
+# 판매(경제재정부)는 「<회사> sold N」 문형이 고정이라 정규식 + 「회사 합 = totalled N」 검산.
+
+KNOWN_COMPANIES = {
+  'UzAuto Motors', 'ADM Jizzakh', 'BYD Uzbekistan Factory', 'Asaka Motors',
+  'SamAuto', 'Khorezm Auto', 'Jizzakh Auto', 'Alyans Auto',
+}
+
+
+def _clean(fragment: str) -> str:
+  return re.sub(r'\s+', ' ', html_lib.unescape(re.sub(r'<[^>]+>', ' ', fragment))).strip()
+
+
+def uzdaily_article(html: str) -> dict:
+  """{'title', 'publish_date'(YYYY-MM-DD | None), 'text'(본문 문단을 줄바꿈으로)}."""
+  m = re.search(r'itemprop="articleBody"[^>]*>(.*?)</article>', html, re.S)
+  paras = re.findall(r'<p[^>]*>(.*?)</p>', m.group(1), re.S) if m else []
+  d = re.search(r'article:published_time"\s+content="(\d{4}-\d{2}-\d{2})', html)
+  t = re.search(r'<h1[^>]*>(.*?)</h1>', html, re.S)
+  return {
+    'title': _clean(t.group(1)) if t else '',
+    'publish_date': d.group(1) if d else None,
+    'text': '\n'.join(c for c in (_clean(p) for p in paras) if c),
+  }
+
+
+def classify_uzdaily(text: str) -> str | None:
+  """'stat'(통계위 인용) · 'mef'(경제재정부 인용) · 둘 다이거나 둘 다 아니면 None."""
+  stat = 'Statistics Committee' in text
+  mef = 'Ministry of Economy and Finance' in text
+  if stat == mef:
+    return None
+  return 'stat' if stat else 'mef'
+
+
+def uzdaily_stat_total(text: str) -> tuple[int, int, int] | None:
+  """첫 문장 「produced N passenger cars in <기간>」 → (연도, N월, 승용 합계)."""
+  m = re.search(r'produced\s+([\d,]+)\s+passenger cars\s+in\s+([^,.]*?\d{4})', text)
+  if not m:
+    return None
+  per = parse_period_en('in ' + m.group(2))
+  return (per[0], per[1], int(m.group(1).replace(',', ''))) if per else None
+
+
+def checked_models(pairs: list[tuple[str, int]], total: int) -> dict[tuple[str, str], int] | None:
+  """(표기, 대수) → 차종별. 합이 total 과 정확히 같을 때만 — 하나라도 틀리면 None(그 기사 전체를 버린다)."""
+  m = accumulate_models(pairs)
+  return m if m and sum(m.values()) == total else None
+
+
+def parse_mef_sales(text: str) -> tuple[int, int, dict[str, int]] | None:
+  """경제재정부 판매 문단 → (연도, N월, {회사: 누계}). 모르는 회사·합계 불일치면 None."""
+  tot = re.search(r'Sales of passenger cars by the \w+ manufacturers totalled ([\d,]+) in ([^.]*?\d{4})', text)
+  if not tot:
+    return None
+  per = parse_period_en('in ' + tot.group(2))
+  if per is None:
+    return None
+  out: dict[str, int] = {}
+  for name, n in re.findall(r'([A-Z][A-Za-z&.\- ]+?) sold ([\d,]+)', text):
+    name = re.sub(r'^(LLC|JSC)\s+', '', name.strip())
+    if name not in KNOWN_COMPANIES:
+      return None
+    out.setdefault(name, int(n.replace(',', '')))  # 첫 언급 = 올해(뒤의 「In 2025, …」 는 소문자 주어라 안 잡힌다)
+  if not out or sum(out.values()) != int(tot.group(1).replace(',', '')):
+    return None
+  return (per[0], per[1], out)

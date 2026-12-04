@@ -143,6 +143,16 @@ class RowsTests(unittest.TestCase):
     self.assertEqual(years, [2025])
     self.assertEqual(skipped, [2026])
 
+  def test_year_skipped_when_existing_source_has_no_snapshot(self):
+    # 원문 월 행(stat-uz)만 있고 그 해 원문 스냅샷이 아직 없다 → 중계만으로 다시 계산하면 원문이 평균으로 덮인다
+    existing = [{'kind': 'production', 'period_type': 'month', 'year_period': f'2026-{m:02d}',
+                 'company': '', 'brand': 'Chevrolet', 'vehicle_model': 'Cobalt', 'units': 10,
+                 'source_type': 'stat-uz'} for m in range(1, 9)]
+    relay_only = [snap('production', 2026, 10, 'statuz-via-uzdaily', {COBALT: 1000})]
+    self.assertEqual(years_to_recompute(relay_only, existing), ([], [2026]))
+    with_origin = relay_only + [snap('production', 2026, 8, 'stat-uz', {COBALT: 800})]
+    self.assertEqual(years_to_recompute(with_origin, existing), ([2026], []))
+
   def test_year_row_kept_without_snapshot(self):
     old_2022 = {'kind': 'production', 'period_type': 'year', 'year_period': '2022', 'company': '',
                 'brand': 'Chevrolet', 'vehicle_model': 'Cobalt', 'units': 5, 'source_type': 'stat-uz'}
@@ -161,6 +171,13 @@ class RowsTests(unittest.TestCase):
     self.assertEqual(keep_newer_snapshot_rows(existing, older), [])
     self.assertEqual([r['units'] for r in keep_newer_snapshot_rows(existing, newer)], [1001])
     self.assertEqual([r['units'] for r in keep_newer_snapshot_rows(existing, undated)], [1002])
+
+  def test_same_month_twice_in_one_run_keeps_one_row(self):
+    # 같은 달을 다룬 기사 2건 — 한 배치에 같은 PK 두 번이면 upsert 가 거부된다. 발표일이 늦은 쪽 하나만.
+    a = snapshot_to_rows(snap('production', 2026, 10, 'statuz-via-uzdaily', {COBALT: 1000}, '2026-12-01'))
+    b = snapshot_to_rows(snap('production', 2026, 10, 'statuz-via-uzdaily', {COBALT: 999}, '2026-11-28'))
+    self.assertEqual([r['units'] for r in keep_newer_snapshot_rows([], a + b)], [1000])
+    self.assertEqual([r['units'] for r in keep_newer_snapshot_rows([], b + a)], [1000])
 
 
 if __name__ == '__main__':

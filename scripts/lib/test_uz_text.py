@@ -9,7 +9,17 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 
-from lib.uz_text import accumulate_models, map_model, parse_models_en, parse_period_en  # noqa: E402
+from lib.uz_text import (  # noqa: E402
+  accumulate_models,
+  checked_models,
+  classify_uzdaily,
+  map_model,
+  parse_mef_sales,
+  parse_models_en,
+  parse_period_en,
+  uzdaily_article,
+  uzdaily_stat_total,
+)
 
 TESTDATA = Path(__file__).resolve().parent / 'testdata'
 
@@ -59,6 +69,58 @@ class StatUzTests(unittest.TestCase):
   def test_accumulate_models_merges_damas(self):
     self.assertEqual(accumulate_models([('Damas', 10), ('Labo', 2), ('Cobalt', 5), ('China', 99)]),
                      {('Chevrolet', 'Damas/Labo'): 12, ('Chevrolet', 'Cobalt'): 5})
+
+
+STAT_HTML = 'uzdaily_uzbekistan-produces-399341-passenger-cars-in-ten-months.html'
+MEF_HTML = 'uzdaily_uzbekistans-passenger-car-production-rises-97-in-2026.html'
+
+# 통계위 1~10월 기사의 차종 문장을 LLM 이 뽑았다고 가정한 결과(올해 값만 · 트럭 포함 — 걸러져야 한다).
+# 근거: 「Specialised vehicles accounted for 48,549 of the passenger cars produced」 — 승용 합계 안의 특수승용이라
+# Damas/Labo 묶음에 넣고, 「Production of trucks reached 4,904」는 승용 밖이라 버린다.
+STAT_PAIRS = [('Chevrolet Cobalt', 134917), ('Damas', 72443), ('Tracker', 36813), ('Onix', 31919),
+              ('BYD', 31541), ('Kia', 25931), ('Chery', 7411), ('Haval', 7087),
+              ('Chevrolet Damas Move', 2728), ('Tank 500', 2), ('Specialised vehicles', 48549),
+              ('trucks', 4904)]
+
+
+class UzDailyTests(unittest.TestCase):
+  def setUp(self):
+    self.stat = uzdaily_article((TESTDATA / STAT_HTML).read_text(encoding='utf-8'))
+    self.mef = uzdaily_article((TESTDATA / MEF_HTML).read_text(encoding='utf-8'))
+
+  def test_article_fields(self):
+    self.assertEqual(self.stat['publish_date'], '2026-11-28')
+    self.assertEqual(self.mef['publish_date'], '2026-12-02')
+    self.assertTrue(self.stat['text'].startswith('Tashkent, Uzbekistan (UzDaily.uz)'))
+    self.assertNotIn('Telegram', self.stat['text'])
+    self.assertIn('January–October 2026', self.mef['text'])  # &ndash; 를 풀었다
+
+  def test_classify(self):
+    self.assertEqual(classify_uzdaily(self.stat['text']), 'stat')
+    self.assertEqual(classify_uzdaily(self.mef['text']), 'mef')
+    self.assertIsNone(classify_uzdaily('Uzbekistan Airways receives its sixth Airbus A321neo'))
+
+  def test_stat_total_and_checked_models(self):
+    self.assertEqual(uzdaily_stat_total(self.stat['text']), (2026, 10, 399341))
+    m = checked_models(STAT_PAIRS, 399341)
+    self.assertEqual(m[('Chevrolet', 'Cobalt')], 134917)
+    self.assertEqual(m[('Chevrolet', 'Damas/Labo')], 72443 + 2728 + 48549)
+    self.assertNotIn(('', ''), m)
+    self.assertEqual(sum(m.values()), 399341)
+    # 하나라도 틀리면(합계 불일치) 기사 전체를 버린다
+    self.assertIsNone(checked_models([(n, v + 1 if n == 'Onix' else v) for n, v in STAT_PAIRS], 399341))
+
+  def test_mef_sales(self):
+    self.assertEqual(parse_mef_sales(self.mef['text']), (2026, 10, {
+      'UzAuto Motors': 158752, 'ADM Jizzakh': 25368, 'BYD Uzbekistan Factory': 19848, 'Asaka Motors': 175,
+    }))
+    self.assertIsNone(parse_mef_sales(self.stat['text']))
+
+  def test_mef_sales_rejects_sum_mismatch_and_unknown_company(self):
+    bad_sum = self.mef['text'].replace('sold 175 cars', 'sold 176 cars')
+    self.assertIsNone(parse_mef_sales(bad_sum))
+    unknown = self.mef['text'].replace('Asaka Motors sold', 'Roodell sold')
+    self.assertIsNone(parse_mef_sales(unknown))
 
 
 if __name__ == '__main__':
