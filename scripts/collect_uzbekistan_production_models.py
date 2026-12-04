@@ -56,7 +56,7 @@ init_script(__file__)
 
 from lib.db import WriteSession  # noqa: E402
 from lib.uz_snapshots import recompute, save_snapshots  # noqa: E402
-from lib.uz_text import accumulate_models, parse_period_en, statuz_models  # noqa: E402
+from lib.uz_text import checked_models, parse_period_en, statuz_models  # noqa: E402
 
 MODEL_SOURCES = {'stat-uz', 'statuz-via-uzdaily'}
 REQUESTS = {'list': 0, 'article': 0, 'image': 0, 'vision': 0}
@@ -223,7 +223,13 @@ def call_anthropic_for_image(client, img_bytes: bytes, media_type: str) -> dict 
   if len(models) < MIN_MODEL_LINES:
     return None
   pairs = [(m['name'], int(m['units'])) for m in models if m.get('name') and m.get('units') is not None]
-  return {'year': int(raw['year']), 'last_month': int(raw['last_month']), 'models': accumulate_models(pairs)}
+  # 글 경로와 같은 합계 검산 — 그림을 잘못 읽은 누계는 지우는 경로가 없어 영구히 재료로 남는다(2026-12-04 검토)
+  total = raw.get('total_units')
+  checked = checked_models(pairs, int(total)) if total else None
+  if checked is None:
+    logger.warning(f'  비전 판독 합계 불일치·합계 없음 — 버림 (total_units={total})')
+    return None
+  return {'year': int(raw['year']), 'last_month': int(raw['last_month']), 'models': checked}
 
 
 def discover_articles(max_start: int) -> list[str]:
@@ -325,6 +331,10 @@ def main() -> int:
   by_year = sorted({(s['year'], s['last_month']) for s in snaps})
   logger.info(f'파싱 성공: {len(snaps)}건 / (연도, 마지막 달) {by_year}')
   logger.info(f'외부 요청: {REQUESTS} · 합 {sum(REQUESTS.values())}')
+  if not snaps:
+    # 기사 형식이 바뀌어 전부 못 읽어도 «갱신 완료» 로 끝나면 생산이 조용히 멈춘다(원래 사고) — 실패로 알린다
+    logger.error('파싱된 누계 0건 — 목록·기간 문형·차종 표기 변경을 확인할 것')
+    return 1
 
   with WriteSession() as w:
     saved = save_snapshots(w, snaps, args.dry_run)

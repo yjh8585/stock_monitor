@@ -95,7 +95,7 @@ export default async function UzbekistanPage() {
         monthly={data.monthlyByCompany}
         annual={data.annualByCompany}
         title="회사별 판매 (월/연 토글 · stacked)"
-        footer="uzavtosanoat.uz 보도자료의 YTD 누계('реализовано'/'продано' = 판매)를 차분해 월별 도출. 중간 보도가 없는 달은 인접 발표의 증분을 구간 월수로 균등 분배(예: 6월 미발표 시 7월 발표분을 6·7월로 분배). 연초 첫 발표가 N월이면 1~N월 균등 분배. 생산('выпущено') 보도는 별도(생산 데이터)로 분리."
+        footer="uzavtosanoat.uz 보도자료의 YTD 누계('реализовано'/'продано' = 판매)를 차분해 월별 도출. 중간 보도가 없는 달은 인접 발표의 증분을 구간 월수로 균등 분배(예: 6월 미발표 시 7월 발표분을 6·7월로 분배). 연초 첫 발표가 N월이면 1~N월 균등 분배. 생산('выпущено') 보도는 별도(생산 데이터)로 분리. uzavtosanoat 발표가 끊긴 달은 경제재정부 누계(UzDaily 중계)로 잇는다 — 아래 ※ 안내 참조."
       />
 
       {/* 판매 점유율 — 판매 차트 바로 아래 (100% stacked, 회사/브랜드 토글) */}
@@ -104,7 +104,7 @@ export default async function UzbekistanPage() {
           byBrand={data.salesShareByBrand}
           byCompany={data.companySalesShare}
           title="판매 점유율 (uzavtosanoat·경제재정부 · 회사/브랜드 토글)"
-          footer="uzavtosanoat.uz 보도자료 YTD 누계(연 누계). 회사 기준: UzAuto Motors / Khorezm Auto / ADM Jizzakh / BYD Uzbekistan Factory / SamAuto / Asaka Motors 등. 브랜드 기준: Chevrolet(UzAuto+Khorezm) / BYD / KIA·Chery·Haval(=ADM Jizzakh, 회사 합산이라 브랜드 분해 불가) / 그 외는 회사명 유지."
+          footer="uzavtosanoat.uz 보도자료 YTD 누계(연 누계). 회사 기준: UzAuto Motors / Khorezm Auto / ADM Jizzakh / BYD Uzbekistan Factory / SamAuto / Asaka Motors 등. 브랜드 기준: Chevrolet(UzAuto+Khorezm) / BYD / KIA·Chery·Haval(=ADM Jizzakh, 회사 합산이라 브랜드 분해 불가) / 그 외는 회사명 유지. 경제재정부 누계(UzDaily 중계)로 이은 해는 그 4개사만 기간이 길다 — ※ 안내 참조."
         />
       )}
 
@@ -191,7 +191,7 @@ export default async function UzbekistanPage() {
       <UzbekistanModelYearTable
         data={data.productionModelYearTable}
         title="차종별 생산량 (연도별 + 최신연도 YTD)"
-        footer="출처: stat.uz 통계위 보도자료(news-of-committee, 모델별 생산). 만년이 발표된 해(예: 2025)는 연간, 진행 중인 해는 최신 누계(1~N월 YTD). YoY는 동기간 기준. 'Damas/Labo'=Damas+특수승용 합산, 'Tank 500'=GWM. 수입(국가별) 항목은 제외."
+        footer="출처: stat.uz 통계위 보도자료(news-of-committee, 모델별 생산). 만년이 발표된 해(예: 2025)는 연간, 진행 중인 해는 최신 누계(1~N월 YTD). YoY는 동기간 기준. 'Damas/Labo'=Damas+특수승용 합산, 'Tank 500'=GWM. 수입(국가별) 항목은 제외. stat.uz 원문이 아직 없는 달은 통계위 발표 UzDaily 중계(원문이 나오면 자동 교체 — ※ 안내)."
       />
 
       {data.sourceNotes.production && (

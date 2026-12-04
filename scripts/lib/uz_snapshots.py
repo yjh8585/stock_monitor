@@ -212,8 +212,9 @@ def stale_rows(existing: list[dict], derived: list[dict]) -> list[dict]:
 def years_to_recompute(snaps: list[Snapshot], existing: list[dict]) -> tuple[list[int], list[int]]:
   """스냅샷이 있는 연도 중 다음 둘을 모두 만족하는 해만 다시 계산한다. → (다시 계산할 연도, 건너뛴 연도)
   ① 스냅샷의 마지막 달 ≥ 그 해 기존 월 행의 마지막 달(복원이 덜 된 해를 더 뭉개지 않게)
-  ② 그 해 기존 월 행의 출처마다 같은 해 스냅샷이 있다 — 원문 스냅샷이 쌓이기 전에 중계만으로 계산하면
-     원문 월 행이 평균으로 덮이고 지워진다(이관 첫 실행 · 원문 수집기보다 보조 수집기가 먼저 돈 경우)."""
+  ② 그 해 기존 월·연 행의 출처마다 같은 해 스냅샷이 있다 — 원문 스냅샷이 쌓이기 전에 중계만으로 계산하면
+     원문 월 행이 평균으로 덮이고 지워진다(이관 첫 실행 · 원문 수집기보다 보조 수집기가 먼저 돈 경우).
+     연 행도 센다 — 월 행 없이 원문 연 행만 있는 해에 중계 12월 누계만 오면 원문 연 행이 지워졌다(Codex 지적)."""
   snap_max: dict[int, int] = {}
   snap_src: dict[int, set[str]] = {}
   for s in snaps:
@@ -222,10 +223,11 @@ def years_to_recompute(snaps: list[Snapshot], existing: list[dict]) -> tuple[lis
   have_max: dict[int, int] = {}
   have_src: dict[int, set[str]] = {}
   for r in existing:
-    if r['period_type'] == 'month':
-      y, m = int(r['year_period'][:4]), int(r['year_period'][5:7])
-      have_max[y] = max(have_max.get(y, 0), m)
+    y = int(r['year_period'][:4])
+    if r['period_type'] in ('month', 'year'):
       have_src.setdefault(y, set()).add(r['source_type'])
+    if r['period_type'] == 'month':
+      have_max[y] = max(have_max.get(y, 0), int(r['year_period'][5:7]))
   ok, skipped = [], []
   for y in sorted(snap_max):
     covered = have_src.get(y, set()) <= snap_src[y]

@@ -38,6 +38,10 @@ class StatUzTests(unittest.TestCase):
     for text, want in cases.items():
       self.assertEqual(parse_period_en(text), want, text)
     self.assertIsNone(parse_period_en('compared to the corresponding period of 2025'))
+    # 1월에서 시작하지 않는 기간은 누계가 아니다(Codex 지적 8) — 3~10월을 1~10월로 읽으면 1~2월에 값이 생긴다
+    self.assertIsNone(parse_period_en('produced in March-October 2026.'))
+    self.assertIsNone(parse_period_en('produced between March and October 2026.'))
+    self.assertIsNone(parse_period_en('produced in Uzbekistan in October 2026.'))
 
   def test_map_model_variants(self):
     self.assertEqual(map_model('Chevrolet Cobalt'), ('Chevrolet', 'Cobalt'))
@@ -78,6 +82,8 @@ class StatUzTests(unittest.TestCase):
     self.assertEqual(sum(statuz_models(t70996).values()), 356318)
     # 차종 합이 첫 문장 합계와 다르면 기사 전체를 버린다(None)
     self.assertIsNone(statuz_models(t70633.replace('38,215 units', '1 units')))
+    # 차종을 하나도 못 읽은 기사(수입 국가별 등)는 «생산 기사 아님» = 빈 dict(버림 신호 None 이 아니다)
+    self.assertEqual(statuz_models('51,234 passenger cars were imported: China - 30,000 units; Russia - 21,234 units.'), {})
     # 합계 문장이 없는 옛 문형은 그대로 받는다
     self.assertEqual(statuz_models('Cobalt - 1,200 units; Damas - 300 units.'),
                      {('Chevrolet', 'Cobalt'): 1200, ('Chevrolet', 'Damas/Labo'): 300})
@@ -131,6 +137,8 @@ class UzDailyTests(unittest.TestCase):
     self.assertEqual(sum(m.values()), 399341)
     # 하나라도 틀리면(합계 불일치) 기사 전체를 버린다
     self.assertIsNone(checked_models([(n, v + 1 if n == 'Onix' else v) for n, v in STAT_PAIRS], 399341))
+    # 음수는 상쇄돼 합계를 통과할 수 있다(Cobalt −1 + Onix 11 = 10 · Codex 지적) — 하나라도 음수면 버린다
+    self.assertIsNone(checked_models([('Cobalt', -1), ('Onix', 11)], 10))
 
   def test_mef_sales(self):
     self.assertEqual(parse_mef_sales(self.mef['text']), (2026, 10, {

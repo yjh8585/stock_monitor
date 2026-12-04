@@ -40,15 +40,21 @@ _PERIOD_PATTERNS = [
 
 
 def parse_period_en(text: str) -> tuple[int, int] | None:
-  """(연도, 누계 마지막 달). 만년('in Uzbekistan in 2025')이면 12. 못 찾으면 None."""
+  """(연도, 누계 마지막 달). 만년('in Uzbekistan in 2025')이면 12. 못 찾으면 None.
+  1월에서 시작하지 않는 기간(`March-October`·`in October`)은 누계가 아니라 건너뛴다 — 1~10월로 읽으면
+  1~2월에 값이 생긴다(2026-12-04 Codex 지적). 버리지 않고 다음 문형으로 넘어가 만년 문장을 놓치지 않는다."""
   for pat, kind in _PERIOD_PATTERNS:
     m = pat.search(text)
     if not m:
       continue
     if kind == 'range':
+      if EN_MONTHS[m.group(1).lower()] != 1:
+        continue
       return (int(m.group(3)), EN_MONTHS[m.group(2).lower()])
     if kind == 'single':
-      return (int(m.group(2)), EN_MONTHS[m.group(1).lower()])
+      if EN_MONTHS[m.group(1).lower()] != 1:
+        continue
+      return (int(m.group(2)), 1)
     return (int(m.group(1)), 12)
   return None
 
@@ -114,6 +120,8 @@ def statuz_models(text: str) -> dict[tuple[str, str], int] | None:
   """parse_models_en + 합계 검산 — 첫 문장 합계가 있는데 차종 합과 다르면 None(기사를 버린다).
   2026-12-04: 「special-purpose」 표기를 못 읽어 1~8월 특수차 38,215대가 빠진 채 들어갈 뻔했다."""
   models = parse_models_en(text)
+  if not models:
+    return {}  # 차종을 하나도 못 읽었다 = 생산 차종 기사가 아니다(수입 국가별 등) — 버림 신호와 구분
   total = statuz_total(text)
   if total is not None and sum(models.values()) != total:
     return None
@@ -166,7 +174,10 @@ def uzdaily_stat_total(text: str) -> tuple[int, int, int] | None:
 
 
 def checked_models(pairs: list[tuple[str, int]], total: int) -> dict[tuple[str, str], int] | None:
-  """(표기, 대수) → 차종별. 합이 total 과 정확히 같을 때만 — 하나라도 틀리면 None(그 기사 전체를 버린다)."""
+  """(표기, 대수) → 차종별. 합이 total 과 정확히 같을 때만 — 하나라도 틀리면 None(그 기사 전체를 버린다).
+  음수가 하나라도 있으면 버린다 — 상쇄돼 합계를 통과할 수 있다(Cobalt −1 + Onix 11 = 10)."""
+  if any(n < 0 for _, n in pairs):
+    return None
   m = accumulate_models(pairs)
   return m if m and sum(m.values()) == total else None
 

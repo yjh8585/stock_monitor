@@ -338,6 +338,9 @@ def main() -> int:
     b.close()
 
   logger.info(f'보도자료 파싱: {len(parsed_list)}건 · 외부 요청 {REQUESTS}')
+  if not parsed_list:
+    logger.error('파싱된 보도자료 0건 — 목록·본문 문형 변경을 확인할 것')
+    return 1
   snaps = [{
     'kind': p['kind'], 'year': p['year'], 'last_month': p['last_month'], 'source_type': 'uzavtosanoat',
     'source_url': p['source_url'], 'publish_date': None,

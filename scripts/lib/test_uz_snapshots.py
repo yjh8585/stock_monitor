@@ -99,7 +99,10 @@ class DeriveTests(unittest.TestCase):
     snaps = [snap('production', 2026, 3, 'stat-uz', {COBALT: 300}),
              snap('production', 2026, 9, 'statuz-via-uzdaily', {COBALT: 1000})]
     first = derive_rows(snaps, 'production', 2026, 'full_year_only')
-    second = derive_rows(snaps, 'production', 2026, 'full_year_only')
+    # 2회차는 «DB 에 저장된 누계 행을 다시 읽어» 계산한다(저장·재조회 왕복)
+    stored = [r for s in snaps for r in snapshot_to_rows(s)]
+    second = derive_rows(rows_to_snapshots(stored), 'production', 2026, 'full_year_only')
+    self.assertEqual(len(first), 9)  # 1~9월 — 빈 결과로도 통과하던 시험(Codex·검토자 지적)
     self.assertEqual(first, second)
     self.assertEqual(stale_rows(first, second), [])
 
@@ -152,6 +155,13 @@ class RowsTests(unittest.TestCase):
     self.assertEqual(years_to_recompute(relay_only, existing), ([], [2026]))
     with_origin = relay_only + [snap('production', 2026, 8, 'stat-uz', {COBALT: 800})]
     self.assertEqual(years_to_recompute(with_origin, existing), ([2026], []))
+
+  def test_year_skipped_when_existing_year_row_source_has_no_snapshot(self):
+    # 월 행 없이 원문 연 행만 있는 해에 중계 12월 누계만 오면 원문 연 행이 지워졌다(Codex 지적 2)
+    year_row = {'kind': 'production', 'period_type': 'year', 'year_period': '2025', 'company': '',
+                'brand': 'Chevrolet', 'vehicle_model': 'Cobalt', 'units': 1250, 'source_type': 'stat-uz'}
+    relay_only = [snap('production', 2025, 12, 'statuz-via-uzdaily', {COBALT: 1200})]
+    self.assertEqual(years_to_recompute(relay_only, [year_row]), ([], [2025]))
 
   def test_year_row_kept_without_snapshot(self):
     old_2022 = {'kind': 'production', 'period_type': 'year', 'year_period': '2022', 'company': '',
