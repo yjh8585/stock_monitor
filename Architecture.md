@@ -483,15 +483,15 @@ Python 수집기와 SQL 검증이 같은 값을 보도록 DB를 SSOT로 둔 **�
 
 #### `uzbekistan_auto_stats` — 우즈베키스탄 자동차 (`/oem/uzbekistan`)
 
-PK `(kind, period_type, year_period, company, brand, vehicle_model, source_type)`. 마이그레이션 `20260527000004` 생성, `20260601000001` CHECK 확장.
+PK `(kind, period_type, year_period, company, brand, vehicle_model, source_type)`. 마이그레이션 `20260527000004` 생성, `20260601000001` CHECK 확장, `20261204000001` 중계 출처 2개(`statuz-via-uzdaily`·`mef-via-uzdaily`) 추가. `ytd` = 기사 하나의 1~N월 누계 스냅샷(출처별) — `month`·`year` 는 매 실행 때 ytd 전부에서 출처 순위로 다시 계산된다(`scripts/lib/uz_snapshots.py`).
 
-| 컬럼                                                                                                                  | 값/제약(CHECK)                                                                                                                 |
-| --------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------ |
-| `kind`                                                                                                                | `sales` \| `production`                                                                                                        |
-| `period_type`                                                                                                         | `month` \| `quarter` \| `year` \| `ytd` (`ytd` 2026-06-01 추가)                                                                |
-| `year_period`                                                                                                         | `YYYY` \| `YYYY-MM`                                                                                                            |
-| `company`                                                                                                             | '' / UzAuto Motors / Khorezm Auto / ADM Jizzakh / BYD Uzbekistan Factory / SamAuto / Asaka Motors / Jizzakh Auto / Alyans Auto |
-| `brand`, `vehicle_model`, `units`, `source_type`(uzavtosanoat\|stat-uz), `source_url`, `publish_date`, `collected_at` |                                                                                                                                |
+| 컬럼                                                                                                                                                       | 값/제약(CHECK)                                                                                                                 |
+| ---------------------------------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------ |
+| `kind`                                                                                                                                                     | `sales` \| `production`                                                                                                        |
+| `period_type`                                                                                                                                              | `month` \| `quarter` \| `year` \| `ytd` (`ytd` 2026-06-01 추가)                                                                |
+| `year_period`                                                                                                                                              | `YYYY` \| `YYYY-MM`                                                                                                            |
+| `company`                                                                                                                                                  | '' / UzAuto Motors / Khorezm Auto / ADM Jizzakh / BYD Uzbekistan Factory / SamAuto / Asaka Motors / Jizzakh Auto / Alyans Auto |
+| `brand`, `vehicle_model`, `units`, `source_type`(uzavtosanoat\|stat-uz\|statuz-via-uzdaily\|mef-via-uzdaily), `source_url`, `publish_date`, `collected_at` |                                                                                                                                |
 
 - **판매**(uzavtosanoat 보도자료): 회사별, 본문 용어로 kind 판정, YTD 차분 → month + year. RLS `USING(true)` 공개 SELECT.
 - **생산**(stat.uz news-of-committee): 차종(모델)별, 텍스트 + 인포그래픽 이미지(Anthropic 비전 OCR) → month + year. 엔진(Powertrain) 제외.

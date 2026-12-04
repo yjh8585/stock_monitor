@@ -18,7 +18,7 @@ export interface UzbekistanRow {
   brand: string;
   vehicle_model: string;
   units: number;
-  source_type: 'uzavtosanoat' | 'stat-uz';
+  source_type: 'uzavtosanoat' | 'stat-uz' | 'statuz-via-uzdaily' | 'mef-via-uzdaily';
   source_url: string | null;
   publish_date: string | null;
 }
