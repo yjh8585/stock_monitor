@@ -17,6 +17,8 @@ from lib.uz_text import (  # noqa: E402
   parse_mef_sales,
   parse_models_en,
   parse_period_en,
+  statuz_models,
+  statuz_total,
   uzdaily_article,
   uzdaily_stat_total,
 )
@@ -59,6 +61,26 @@ class StatUzTests(unittest.TestCase):
     self.assertEqual(m[('Tank', '500')], 2)
     self.assertEqual(len(m), 9)
     self.assertEqual(sum(m.values()), 356318)
+
+  def test_parse_models_70633_special_purpose(self):
+    # 2026-12-04 실측: 「special-purpose passenger cars — 38,215 units」를 버려 1~8월 Damas 가 1~5월보다 작아졌다
+    text = (TESTDATA / 'statuz_70633_en.txt').read_text(encoding='utf-8')
+    self.assertEqual(map_model('special-purpose passenger cars'), ('__DAMAS__', ''))
+    m = parse_models_en(text)
+    self.assertEqual(m[('Chevrolet', 'Damas/Labo')], 55022 + 1530 + 38215)
+    self.assertEqual(sum(m.values()), 310389)
+
+  def test_statuz_total_and_checked_models(self):
+    t70633 = (TESTDATA / 'statuz_70633_en.txt').read_text(encoding='utf-8')
+    t70996 = (TESTDATA / 'statuz_70996_en.txt').read_text(encoding='utf-8')
+    self.assertEqual(statuz_total(t70633), 310389)
+    self.assertEqual(statuz_total(t70996), 356318)
+    self.assertEqual(sum(statuz_models(t70996).values()), 356318)
+    # 차종 합이 첫 문장 합계와 다르면 기사 전체를 버린다(None)
+    self.assertIsNone(statuz_models(t70633.replace('38,215 units', '1 units')))
+    # 합계 문장이 없는 옛 문형은 그대로 받는다
+    self.assertEqual(statuz_models('Cobalt - 1,200 units; Damas - 300 units.'),
+                     {('Chevrolet', 'Cobalt'): 1200, ('Chevrolet', 'Damas/Labo'): 300})
 
   def test_parse_models_colon_form_only_when_no_dash_form(self):
     self.assertEqual(parse_models_en('Cobalt: 1,200; Damas: 300; China: 50'),

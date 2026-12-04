@@ -8,7 +8,7 @@ stat.uz 본문 형식(영문):
 
 모델 정규화(2026-06-01 사용자 확정 + 2026-12-04 표기 변형):
   - `Chevrolet <모델>` 은 접두어를 떼고 매핑(UzDaily 표기)
-  - Damas · Labo · Damas Move · 특수승용(special/specialised/specialized …) → Chevrolet 'Damas/Labo' 합산
+  - Damas · Labo · Damas Move · 특수승용(special/specialised/specialized/special-purpose …) → Chevrolet 'Damas/Labo' 합산
   - KIA/BYD/Chery/Haval → 브랜드 · Tank 500 → ('Tank','500') · LADA → LADA
   - 그 외(수입 국가명 등) → None(버림)
 """
@@ -28,7 +28,7 @@ CHEVROLET_MODELS = {
   'captiva', 'malibu', 'equinox', 'traverse', 'tahoe',
 }
 DAMAS_KEY = ('__DAMAS__', '')
-_DAMAS_RE = re.compile(r'^(damas( move)?|labo|special(i[sz]ed)?( passenger)? (cars?|vehicles?))$')
+_DAMAS_RE = re.compile(r'^(damas( move)?|labo|special(i[sz]ed|[- ]purpose)?( passenger)? (cars?|vehicles?))$')
 BRANDS = {'kia': 'KIA', 'byd': 'BYD', 'chery': 'Chery', 'haval': 'Haval'}
 
 _PERIOD_PATTERNS = [
@@ -97,11 +97,27 @@ def parse_models_en(text: str) -> dict[tuple[str, str], int]:
   def pairs(pattern: str) -> list[tuple[str, int]]:
     return [(m.group(1).strip(), int(m.group(2).replace(',', ''))) for m in re.finditer(pattern, text)]
 
-  found = pairs(r'([A-Za-z][A-Za-z0-9 ]*?)\s*[-–—]\s*([\d,]+)\s*units?\b')
+  found = pairs(r'([A-Za-z][A-Za-z0-9 -]*?)\s*[-–—]\s*([\d,]+)\s*units?\b')
   if not found:
     found = pairs(r'([A-Za-z][A-Za-z0-9 ]*?)\s*:\s*([\d,]+)\b')
   return accumulate_models(found)
 
+
+
+def statuz_total(text: str) -> int | None:
+  """첫 문장의 승용 합계(「356,318 passenger cars of various models were produced …」). 없으면 None."""
+  m = re.search(r'([\d,]{3,})\s+passenger cars', text)
+  return int(m.group(1).replace(',', '')) if m else None
+
+
+def statuz_models(text: str) -> dict[tuple[str, str], int] | None:
+  """parse_models_en + 합계 검산 — 첫 문장 합계가 있는데 차종 합과 다르면 None(기사를 버린다).
+  2026-12-04: 「special-purpose」 표기를 못 읽어 1~8월 특수차 38,215대가 빠진 채 들어갈 뻔했다."""
+  models = parse_models_en(text)
+  total = statuz_total(text)
+  if total is not None and sum(models.values()) != total:
+    return None
+  return models
 
 # ── UzDaily(영문 뉴스) — 통계위·경제재정부 발표 중계 ─────────────────────────────
 # 문장이 자유롭다(「rising from 15,010 to 31,541」·「stood at two units」) → 차종 값은 LLM 이 뽑고

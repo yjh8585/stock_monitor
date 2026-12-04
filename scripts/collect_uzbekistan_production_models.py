@@ -12,7 +12,7 @@
      Cobalt - 161,152 units; Damas - 93,681 units; ... Special passenger cars - 54,301 units."
     "... produced in Uzbekistan in January 2026. ..." / "... in January-March 2026. ..."
 
-기간·차종 파싱 = lib/uz_text.py (parse_period_en · parse_models_en · map_model)
+기간·차종 파싱 = lib/uz_text.py (parse_period_en · statuz_models = 차종 파싱 + 첫 문장 합계 검산 · map_model)
   - 기간 문형: "between January and September 2026"(2026-09~) · "January-March 2026" · "in January 2026" ·
     만년 "in Uzbekistan in 2025"(→ last_month=12). 1~9월 문형을 못 읽어 생산이 8월에서 멈춘 적이 있다(2026-12-04).
   - 차종: Damas·Labo·Damas Move·특수승용 → Chevrolet 'Damas/Labo' 합산 · KIA/BYD/Chery/Haval → 브랜드 ·
@@ -56,7 +56,7 @@ init_script(__file__)
 
 from lib.db import WriteSession  # noqa: E402
 from lib.uz_snapshots import recompute, save_snapshots  # noqa: E402
-from lib.uz_text import accumulate_models, parse_models_en, parse_period_en  # noqa: E402
+from lib.uz_text import accumulate_models, parse_period_en, statuz_models  # noqa: E402
 
 MODEL_SOURCES = {'stat-uz', 'statuz-via-uzdaily'}
 REQUESTS = {'list': 0, 'article': 0, 'image': 0, 'vision': 0}
@@ -287,7 +287,11 @@ def main() -> int:
 
     # 1) 텍스트 경로
     if body and CAR_KEYWORDS.search(body):
-      models = parse_models_en(body)
+      checked = statuz_models(body)
+      if checked is None:
+        logger.warning(f'  차종 합 ≠ 첫 문장 합계 — 기사 버림(표기 변형을 uz_text 에 추가할 것): {slug[:60]}')
+        continue
+      models = checked
       per = parse_period_en(body)
       if len(models) >= MIN_MODEL_LINES and per is not None:
         year, last_m = per
