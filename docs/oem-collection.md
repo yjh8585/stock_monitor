@@ -77,7 +77,7 @@
 - **범위**: 회사별 **판매**(uzavtosanoat) + 차종(모델)별 **생산**(stat.uz) + 브랜드별 연간 생산(uzavtosanoat 통계 페이지).
 - **테이블** `uzbekistan_auto_stats` (단일 통합): kind=sales\|production, period_type=month\|quarter\|year\|**ytd**, source_type=uzavtosanoat\|stat-uz\|**statuz-via-uzdaily**\|**mef-via-uzdaily**(UzDaily 중계 2종, `20261204000001`).
 - 🔴 **누계 스냅샷 → 재계산** (2026-12-04, 계획서 [`plans/2026-12-04-uzbekistan-collection.md`](./plans/2026-12-04-uzbekistan-collection.md)): 기사 하나 = 1~N월 누계 → `period_type='ytd'` 로 출처별로 **쌓고**, month·year 행은 매 실행 `scripts/lib/uz_snapshots.py` 의 `recompute` 가 **쌓인 누계 전부**에서 다시 계산한다. 출처 순위 `SOURCE_RANK`(원문 stat-uz·uzavtosanoat > 중계) — 원문이 같은 달에 들어오면 다음 실행에서 자동 치환되고 중계 행은 지워진다(사용자 지시 「공식 통계가 입수되면 자동 치환」). 재계산 범위는 `model`(company='' · 차종) / `company`(company≠'') — 브랜드별 연간 uzavtosanoat 행은 안 건드린다.
-  - 안전장치: 스냅샷 마지막 달 < 기존 월 행 마지막 달이거나, **기존 월·연 행 출처의 스냅샷이 그 해에 없으면** 그 해는 건너뛴다(원문 누계가 쌓이기 전 중계만으로 원문을 덮지 않게 — 원문 수집기를 먼저 돌릴 것) · 음수 월은 순위 나쁜 점을 버림 · 삭제 뒤 「출처를 뺀 키」 중복이면 exit 1 · 판매·stat.uz 수집기는 파싱 0건이면 exit 1(형식 변경을 조용히 넘기지 않게).
+  - 안전장치: 스냅샷 마지막 달 < 기존 월 행 마지막 달이거나, **기존 월·연 행 출처의 스냅샷이 그 해에 없으면** 그 해는 건너뛴다(원문 누계가 쌓이기 전 중계만으로 원문을 덮지 않게 — 원문 수집기를 먼저 돌릴 것) · 음수 월은 순위 나쁜 점을 버림 · 삭제 뒤 「출처를 뺀 키」 중복이면 exit 1 · stat.uz 수집기는 파싱 0건이면 exit 1(형식 변경을 조용히 넘기지 않게 — 판매는 발표 중단으로 0건이 정상이라 성공).
   - **company enum 8개**(CHECK): UzAuto Motors / Khorezm Auto / ADM Jizzakh / BYD Uzbekistan Factory / SamAuto / Asaka Motors / **Jizzakh Auto** / **Alyans Auto** (`20260601000001`로 확장). UzAuto Motors만 companies 테이블 등록(UZMT, uzauto-pdf), 나머지는 company 컬럼만.
 
 ### 판매 — `collect_uzbekistan_sales.py` (uzavtosanoat.uz 보도자료, RU)
@@ -86,7 +86,7 @@
 - 회사 라인 정규식: 구분자 `: – — -` + 각주 `*` + 러시아어 표기(`Завод BYD в Узбекистане`) 허용. 본문 하단 "관련뉴스" 푸터 잘라내 다른 기사 숫자 오염 방지.
 - 적재: 보도자료마다 회사별 누계 스냅샷(`publish_date` 없음) → `recompute(kind, 'company', …, 'latest')` — 인접 누계 차를 구간 월수로 균등 분배, 첫 발표 N월이면 1~N월 균등, 연 행 = 마지막 누계.
 - 🔴 **uzavtosanoat 는 2026-06 누계 뒤로 회사별 판매 발표를 멈췄다**(2026-12-04 목록 확인). 7월~ 은 아래 UzDaily 의 경제재정부 4개사 누계로 잇고 나머지 회사는 빈칸 — 화면에 안내 한 줄.
-- 401·403·429 즉시 중단 · 본문 요청 사이 0.5초. 로컬 캐시 `data/_uzbekistan_news_cache`(GHA 는 캐시 없이 매번 목록 30쪽 + 본문 약 270건).
+- 401·403·429 즉시 중단 · 본문 요청 사이 0.5초. 로컬 캐시 `data/_uzbekistan_news_cache`(GHA 는 캐시가 없어 정기 실행은 목록 3쪽만 — 누계가 DB 에 쌓여 깊은 창이 필요 없다 · 사용자 선택 2026-12-04, 전엔 30쪽·약 440회) · 파싱 0건은 성공(발표 중단 뒤엔 정상).
 - cron `collect-uzbekistan-sales.yml` 매월 20일.
 
 ### 생산(차종별) — `collect_uzbekistan_production_models.py` (stat.uz 통계위 뉴스 `news-of-committee`)

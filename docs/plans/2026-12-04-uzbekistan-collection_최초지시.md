@@ -36,3 +36,8 @@
 - 계획: 「이대로 확정 (추천)」 · 실행: 「이 세션에서 직접 (추천)」 — 끝에 독립 검토자 1명 + Codex diff 검토
 - 워크플로 `collect-uzbekistan-production.yml` 에 UzDaily 단계 덧붙임: 「덧붙임 (추천)」
 - 판매 수집기(uzavtosanoat.uz) 로컬 1회 실행(약 300회 요청): 「로컬에서 한 번 (추천)」
+
+## 2026-12-04 마무리 때 선택 (AskUserQuestion)
+
+- 푸시: 「지금 푸시 (추천)」
+- 판매 정기 실행: 「쪽수 3으로 줄이고 0건 허용 (추천)」 — 매달 약 440회 요청 · uzavtosanoat 2026-06 뒤 발표 중단 · 「파싱 0건 exit 1」이면 매달 실패가 뜨는 문제에 대한 답. `collect-uzbekistan-sales.yml` max_pages 30→3 「진행 (추천)」

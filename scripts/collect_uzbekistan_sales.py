@@ -339,8 +339,10 @@ def main() -> int:
 
   logger.info(f'보도자료 파싱: {len(parsed_list)}건 · 외부 요청 {REQUESTS}')
   if not parsed_list:
-    logger.error('파싱된 보도자료 0건 — 목록·본문 문형 변경을 확인할 것')
-    return 1
+    # 0건을 성공으로 둔다(사용자 선택 2026-12-04) — uzavtosanoat 가 2026-06 뒤로 판매 발표를 멈춰 짧은 목록 창엔
+    # 발표가 없는 달이 정상이다. 쌓인 누계는 DB 에 있어 다시 계산할 것도 없다. 7월~ 은 UzDaily 경제재정부 누계가 잇는다.
+    logger.warning('파싱된 보도자료 0건 — 새 발표 없음(목록 창 안). 형식 변경이 의심되면 --max-pages 를 늘려 확인할 것')
+    return 0
   snaps = [{
     'kind': p['kind'], 'year': p['year'], 'last_month': p['last_month'], 'source_type': 'uzavtosanoat',
     'source_url': p['source_url'], 'publish_date': None,

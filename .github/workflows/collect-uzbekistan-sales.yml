@@ -17,9 +17,9 @@ on:
         type: string
         default: ''
       max_pages:
-        description: 'News 페이지 최대 (default 30)'
+        description: 'News 페이지 최대 (default 3 — 누계가 DB 에 쌓여 깊은 창이 필요 없다 · 백필 때만 늘린다)'
         type: string
-        default: '30'
+        default: '3'
 
 jobs:
   collect:
@@ -41,7 +41,7 @@ jobs:
           NEXT_REVALIDATE_URL: ${{ secrets.APP_BASE_URL }}/api/revalidate
           NEXT_REVALIDATE_SECRET: ${{ secrets.NEXT_REVALIDATE_SECRET }}
         run: |
-          ARGS="--year-from ${{ inputs.year_from || '2024' }} --max-pages ${{ inputs.max_pages || '30' }}"
+          ARGS="--year-from ${{ inputs.year_from || '2024' }} --max-pages ${{ inputs.max_pages || '3' }}"
           if [ -n "${{ inputs.year_to }}" ]; then
             ARGS="$ARGS --year-to ${{ inputs.year_to }}"
           fi
