@@ -117,6 +117,22 @@ describe('buildSourceNotes', () => {
     });
   });
 
+  it('대수 0 인 중계 행은 구간에 넣지 않는다(원문이 안 적은 Tank 를 중계가 0 으로 적은 달)', () => {
+    const rows = fixture().filter((r) => r.source_type === 'uzavtosanoat');
+    for (const m of [1, 2, 3]) {
+      rows.push(
+        row('production', 'month', `2026-${mm(m)}`, '', 0, 'statuz-via-uzdaily', 'Tank', '500')
+      );
+    }
+    rows.push(
+      row('production', 'month', '2026-10', '', 5, 'statuz-via-uzdaily', 'Chevrolet', 'Cobalt')
+    );
+    rows.push(row('production', 'month', '2026-10', '', 0, 'statuz-via-uzdaily', 'Tank', '500'));
+    expect(buildSourceNotes(rows).production).toBe(
+      '26.10: 통계위 발표 UzDaily 중계 — stat.uz 원문이 나오면 자동 교체'
+    );
+  });
+
   it('중계 출처가 없으면 둘 다 null', () => {
     const rows = fixture().filter((r) => r.source_type === 'uzavtosanoat');
     expect(buildSourceNotes(rows)).toEqual({ sales: null, production: null });

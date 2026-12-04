@@ -882,14 +882,23 @@ const yymm = (p: string) => `${p.slice(2, 4)}.${p.slice(5, 7)}`;
 export function buildSourceNotes(rows: UzbekistanRow[]): UzbekistanSourceNotes {
   const span = (rs: UzbekistanRow[]) => {
     const ps = rs.map((r) => r.year_period).sort();
-    return `${yymm(ps[0])}~${yymm(ps[ps.length - 1])}`;
+    const [from, to] = [yymm(ps[0]), yymm(ps[ps.length - 1])];
+    return from === to ? from : `${from}~${to}`;
   };
+  // 대수 0 행은 뺀다 — 원문이 안 적은 차종(Tank)을 중계가 「0대」로 적어 1월부터 중계 구간처럼 보였다
   const mef = rows.filter(
-    (r) => r.kind === 'sales' && r.period_type === 'month' && r.source_type === 'mef-via-uzdaily'
+    (r) =>
+      r.kind === 'sales' &&
+      r.period_type === 'month' &&
+      r.source_type === 'mef-via-uzdaily' &&
+      r.units > 0
   );
   const relay = rows.filter(
     (r) =>
-      r.kind === 'production' && r.period_type === 'month' && r.source_type === 'statuz-via-uzdaily'
+      r.kind === 'production' &&
+      r.period_type === 'month' &&
+      r.source_type === 'statuz-via-uzdaily' &&
+      r.units > 0
   );
   let sales: string | null = null;
   if (mef.length > 0) {
