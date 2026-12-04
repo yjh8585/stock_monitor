@@ -75,27 +75,39 @@
 ## `/oem/uzbekistan` — 우즈베키스탄 자동차 시장
 
 - **범위**: 회사별 **판매**(uzavtosanoat) + 차종(모델)별 **생산**(stat.uz) + 브랜드별 연간 생산(uzavtosanoat 통계 페이지).
-- **테이블** `uzbekistan_auto_stats` (단일 통합): kind=sales\|production, period_type=month\|quarter\|year\|**ytd**, source_type=uzavtosanoat\|stat-uz.
+- **테이블** `uzbekistan_auto_stats` (단일 통합): kind=sales\|production, period_type=month\|quarter\|year\|**ytd**, source_type=uzavtosanoat\|stat-uz\|**statuz-via-uzdaily**\|**mef-via-uzdaily**(UzDaily 중계 2종, `20261204000001`).
+- 🔴 **누계 스냅샷 → 재계산** (2026-12-04, 계획서 [`plans/2026-12-04-uzbekistan-collection.md`](./plans/2026-12-04-uzbekistan-collection.md)): 기사 하나 = 1~N월 누계 → `period_type='ytd'` 로 출처별로 **쌓고**, month·year 행은 매 실행 `scripts/lib/uz_snapshots.py` 의 `recompute` 가 **쌓인 누계 전부**에서 다시 계산한다. 출처 순위 `SOURCE_RANK`(원문 stat-uz·uzavtosanoat > 중계) — 원문이 같은 달에 들어오면 다음 실행에서 자동 치환되고 중계 행은 지워진다(사용자 지시 「공식 통계가 입수되면 자동 치환」). 재계산 범위는 `model`(company='' · 차종) / `company`(company≠'') — 브랜드별 연간 uzavtosanoat 행은 안 건드린다.
+  - 안전장치: 스냅샷 마지막 달 < 기존 월 행 마지막 달이거나, **기존 월·연 행 출처의 스냅샷이 그 해에 없으면** 그 해는 건너뛴다(원문 누계가 쌓이기 전 중계만으로 원문을 덮지 않게 — 원문 수집기를 먼저 돌릴 것) · 음수 월은 순위 나쁜 점을 버림 · 삭제 뒤 「출처를 뺀 키」 중복이면 exit 1 · 판매·stat.uz 수집기는 파싱 0건이면 exit 1(형식 변경을 조용히 넘기지 않게).
   - **company enum 8개**(CHECK): UzAuto Motors / Khorezm Auto / ADM Jizzakh / BYD Uzbekistan Factory / SamAuto / Asaka Motors / **Jizzakh Auto** / **Alyans Auto** (`20260601000001`로 확장). UzAuto Motors만 companies 테이블 등록(UZMT, uzauto-pdf), 나머지는 company 컬럼만.
 
 ### 판매 — `collect_uzbekistan_sales.py` (uzavtosanoat.uz 보도자료, RU)
 
 - 본문 **용어로 kind 분류**(생산/판매 절대 혼합 금지): `реализовано`·`продано`=sales / `выпущено`·`произведено`·`собрано`=production. 연말 보고가 생산 용어인 경우 있어 연도가 아닌 동사로 판정.
 - 회사 라인 정규식: 구분자 `: – — -` + 각주 `*` + 러시아어 표기(`Завод BYD в Узбекистане`) 허용. 본문 하단 "관련뉴스" 푸터 잘라내 다른 기사 숫자 오염 방지.
-- **YTD 차분**: (kind,year)별 회사 타임라인 → 인접 발표 delta를 구간 월수로 균등 분배(누락월 lumping 제거). 첫 발표 N월이면 1~N월 균등. period_type='month' + 연 누계 'year'.
+- 적재: 보도자료마다 회사별 누계 스냅샷(`publish_date` 없음) → `recompute(kind, 'company', …, 'latest')` — 인접 누계 차를 구간 월수로 균등 분배, 첫 발표 N월이면 1~N월 균등, 연 행 = 마지막 누계.
+- 🔴 **uzavtosanoat 는 2026-06 누계 뒤로 회사별 판매 발표를 멈췄다**(2026-12-04 목록 확인). 7월~ 은 아래 UzDaily 의 경제재정부 4개사 누계로 잇고 나머지 회사는 빈칸 — 화면에 안내 한 줄.
+- 401·403·429 즉시 중단 · 본문 요청 사이 0.5초. 로컬 캐시 `data/_uzbekistan_news_cache`(GHA 는 캐시 없이 매번 목록 30쪽 + 본문 약 270건).
 - cron `collect-uzbekistan-sales.yml` 매월 20일.
 
 ### 생산(차종별) — `collect_uzbekistan_production_models.py` (stat.uz 통계위 뉴스 `news-of-committee`)
 
-- 모델별 생산량을 영문 평문 `{Model} - {N} units;`로 발표(만년 + 월별 1~N월 누계). 텍스트 finditer 파싱(화이트리스트만 — 수입 국가별 섹션 China/Japan 등 제외). 기간: `in YYYY`=만년(last_month=12) / `in January-March YYYY`=YTD.
-- **이미지(인포그래픽) 기사**: 2024 이하·2025 일부는 본문이 그림. 생산 slug(`PROD_SLUG_RE`, 수입/좌석/타이어/등록 제외)인데 텍스트 없으면 article-body 이미지를 **Anthropic 비전**(`submit_production` tool_use, sha256 캐시)으로 추출. `ANTHROPIC_API_KEY` 필요(CI). 키 없으면 이미지 skip(`--no-vision`).
-- 적재: (year)별 YTD 차분 → period_type='month' + 만년(12월 스냅샷)이면 'year'. 모델 매핑: Cobalt/Tracker/Onix/Lacetti-Gentra→Chevrolet, Damas+Special(특수승용)+Labo→Chevrolet 'Damas/Labo', KIA/BYD/Chery/Haval→브랜드, Tank 500→Tank, LADA→LADA.
+- 모델별 생산량을 영문 평문 `{Model} - {N} units;`로 발표(만년 + 월별 1~N월 누계). 파서 = `scripts/lib/uz_text.py`(화이트리스트만 — 수입 국가별 섹션 China/Japan 등 제외). 기간: `in YYYY`=만년 / `January-March YYYY` / **`between January and September YYYY`**(2026 1~9월부터 — 못 읽어 생산이 8월에서 멈췄었다). 1월에서 시작하지 않는 기간(`March-October`·`in October`)은 누계가 아니라 건너뛴다.
+- 🔴 **차종 합 = 첫 문장 승용 합계** 검산(`statuz_models`) — 다르면 기사를 버리고 경고한다(차종을 하나도 못 읽은 기사는 버림이 아니라 그림 경로로 넘어간다). 2026 1~8월 기사의 `special-purpose passenger cars` 를 못 읽어 특수차 38,215대가 빠진 채 9월로 몰릴 뻔했다(2026-12-04). 경고가 뜨면 `map_model` 에 표기 변형을 더한다.
+- **이미지(인포그래픽) 기사**: 2024 이하·2025 일부는 본문이 그림. 생산 slug(`PROD_SLUG_RE`, 수입/좌석/타이어/등록 제외)인데 텍스트 없으면 article-body 이미지를 **Anthropic 비전**(`submit_production` tool_use, sha256 캐시)으로 추출 — 글 경로와 같은 합계 검산(`total_units` = 차종 합, 음수 거부 · `checked_models`). `ANTHROPIC_API_KEY` 필요(CI). 키 없으면 이미지 skip(`--no-vision`).
+- 적재: 기사마다 차종별 누계 스냅샷 → `recompute('production', 'model', …, 'full_year_only')`(연 행은 12월 누계가 있을 때만). 모델 매핑: Cobalt/Tracker/Onix/Lacetti-Gentra→Chevrolet(`Chevrolet ` 접두어 떼고), Damas+**Damas Move**+Special/Specialised(특수승용)+Labo→Chevrolet 'Damas/Labo', KIA/BYD/Chery/Haval→브랜드, Tank 500→Tank, LADA→LADA.
 - cron `collect-uzbekistan-production.yml` 매월 28일(구 산업 PDF 파서 `collect_uzbekistan_production.py`는 모델 데이터에서 대체됨 — 미참조, `_archive` 이동 대상).
 - **엔진(UzAuto Motors Powertrain) 제외**: 완성차 아니므로 집계·차트·DB에서 완전 제외(2026-06-01, 사용자 지시).
 
+### UzDaily 중계 — `collect_uzbekistan_uzdaily.py` (생산 워크플로 2단계, 2026-12-04)
+
+- `sitemap-en-articles-<n>.xml`(1 = 최신 영문 5,000건) → slug 필터 → 기사. `classify_uzdaily`: 「Statistics Committee」=생산(차종, `statuz-via-uzdaily`) · 「Ministry of Economy and Finance」=판매(회사, `mef-via-uzdaily`). 같은 기사의 경제재정부 **생산** 합계는 안 쓴다(결정 3 — 통계위 인용만).
+- 판매: `<회사> sold N` 정규식 + 회사 합 = `totalled N` 검산. 생산: 문장이 자유로워(`rising from 15,010 to 31,541`·`stood at two units`) **최신 하이쿠 tool_use** 로 뽑고 **차종 합 = 첫 문장 승용 합계**일 때만 받는다(본문 sha256 캐시 `data/_uzbekistan_uzdaily_cache`). 키가 없으면 생산 기사는 캐시만.
+- 같은 달 기사가 2건이면 발표일 늦은 쪽 하나(한 배치에 같은 PK 둘이면 upsert 거부).
+
 ### 차트 (`source.ts`)
 
-- 판매: KPI(만년 vs 만년 + 당해 YTD는 전년 동기 YoY) + 회사별 판매 월/연 stacked + 회사 점유율.
+- 출처는 집합으로 읽는다 — `SALES_SOURCES`(uzavtosanoat·mef-via-uzdaily) · `PRODUCTION_MODEL_SOURCES`(stat-uz·statuz-via-uzdaily). 브랜드 연간(uzavtosanoat)만 단일 출처. 조회는 `ytd` 행을 뺀다. 중계 구간은 `buildSourceNotes` 가 차트 아래 한 줄로 안내.
+- 판매: KPI(만년 vs 만년 + 당해 YTD는 전년 동기 YoY) + 회사별 판매 월/연 stacked + 회사 점유율. 🔴 전년 동기는 **회사×월이 양쪽에 있는 칸만**(7~10월 4개사만 있는 구간을 전년 전 회사 합과 맞대면 감소로 보인다).
 - 생산: 차종별 연도별 표(`UzbekistanModelYearTable` — 만년 + 최신 YTD + 동기 YoY) + 차종별 연간 grouped + 차종별 월별 추이 stacked + 브랜드별 연간(엔진 제외) + Chevrolet 시계열.
 
 ---

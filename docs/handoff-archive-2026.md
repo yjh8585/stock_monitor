@@ -959,6 +959,15 @@ GWM 19.8만도 같다). 즉 **국가별 값의 단순 합계는 시장 규모가
 별건으로 `NEXT_REVALIDATE_PROD_URL` 이 워크플로에서 참조되는데 GitHub Secrets 에 없다
 (없는 시크릿은 빈 값으로 넘어가 조용히 아무 일도 안 한다) — 미확인, 다음 회차 후보.
 
+## 이전 상태 · 재개 지점 (2026-11-20, **레포 코드 리뷰 · 1~5번 수정 · 다크모드 순서도**)
+
+- 사용자 지시(2026-11-20): 「경영표준 보니까 다크모드에서 순서도 화살표가 잘 안보임. 전반적으로 확인해봐.」 → 「끝나고 이것도 해. - 레포 코드 리뷰를 해봐. 필요한 스킬 다 사용하고. 코덱스도 활용해」. 판정 원장·선택 = `docs/plans/2026-11-20-code-review.md`(지적 57건 · 수정 범위 「1~5번만」 · agents 레포 건 「따로 회차」).
+- 다크모드: `components/reports/mermaid-block.tsx` — 다크면 mermaid `dark` 테마로 다시 그림 · `%%{init` 으로 색을 정한 도표는 흰 카드 위에. 규칙 = `report.md` §6.
+- 고친 것: (1) mermaid `securityLevel` loose→strict(`click` javascript: 링크 차단 · `<br>`·`classDef`·init 은 그대로 — 헤드리스 확인) (2) 자금수지 ②·③ 은 EBITDA 가 비면 비움(④·미설명 차이 계산은 그대로) (3) 재무 `selectPeriods` — 12월 연간 행이 계정 미완이거나 손익월보다 앞서면 월별로(원래 입력 안 하는 계정이면 연말 유지 · 운영 DB 영향 0건 확인) (4) `MultiSeriesChart` 숨김 effect 에 라벨 의존성 (5) 네이버 리서치 0건 판정을 종류마다 · 하나라도 0이면 저장 없이 exit 3(`scripts/lib/test_collect_naver_research.py`).
+- 🔴 커밋 당시 다른 세션이 `lib/finance/aggregate.ts` 에 「리스료 지급」을 넣는 중이었다 → 이 커밋은 내 hunk 만 담았다(그쪽 변경은 작업트리에 남김). 그쪽 미완 상태에선 `aggregate.test.ts` 「흐름 계정 10종」 시험이 실패한다(리스료가 목록엔 있고 계산엔 없음) — 내 변경 탓 아님.
+- 재개 지점: 다음 회차 후보 6~11(사외비 4곳 1,000행 · 종목토론 반응 0 덮어쓰기 · 고객사 재적재·숫자 대조 검사기 7건 · UTC 날짜 · KOMIS 403) = 계획서 「다음 회차 후보」. 검사기 7건은 재현 입력을 MUST_HIT 시험으로 먼저 박을 것. agents `scan_all.py` 같은 날 정정본 49딜은 agents 세션에서.
+- 기존 실패(이번 변경 무관): `verify_docs.py` 상한 초과 2건 — `Architecture.md` · `docs/gotchas-playwright-ui.md`. → 2026-11-23 해소(자금수지 세션 · 설명 구절을 `docs/history/` 경위 문서로 글자 그대로 옮김 · 오류 0건).
+
 ## 이전 상태 · 재개 지점 (2026-11-20, **재무 3번 → 자금수지(Cash Bridge) · 더미 예시 적재 · 입력용 엑셀**)
 
 - 사용자 지시(2026-11-20) 원문·결정 = `docs/plans/2026-11-20-finance-cash-bridge_최초지시.md` · `_결정이행.md`(결정 14 + 최종 검토 반영 표). 옛 「투하자본·자금조달」 표는 삭제.
