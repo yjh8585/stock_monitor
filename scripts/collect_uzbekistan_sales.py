@@ -10,7 +10,8 @@
        - YTD 기간 식별: 'январь-апрель 2026 года' / 'январь 2025 года'
        - 회사별 라인: 'UzAuto Motors: 58 168' / 'UzAuto Motors — 144 822' / ... (구분자 : – — - 혼용)
        - 합계 라인: 'было реализовано 121 601 единиц автомобилей' (cross-check)
-  5. uzbekistan_auto_stats upsert (kind 분류 + period_type='month'/'year', YTD 차분).
+  5. 보도자료 하나 = 1~N월 회사별 누계 스냅샷 → period_type='ytd' 저장 → lib/uz_snapshots.recompute 가
+     DB 에 쌓인 누계 전부(경제재정부 UzDaily 중계 'mef-via-uzdaily' 포함)로 month·year 행을 다시 계산.
 
 생산/판매 분류 (사용자 명시 — 절대 혼합 금지):
   - 'реализовано'(판매) → kind='sales'
@@ -18,11 +19,11 @@
   ※ 같은 uzavtosanoat 보도자료라도 용어에 따라 kind를 분리 적재. 월말/연말 보고가
     'произведено'(생산)로 나오는 경우가 있어 연도가 아닌 본문 용어로 판정한다.
 
-YTD 차분 정책 (수집 단계 처리):
-  - 같은 (kind, year) 보도자료를 발표 월(last_month) 오름차순 정렬, 회사별 타임라인 구성.
-  - period_type='month': (이번 YTD - 직전 YTD) / (구간 월수) 로 누락월 균등 분배 (lumping 제거).
-  - 첫 발표가 N월(>1)이면 1~N월에 균등 분배 (모든 회사 동일 적용).
-  - period_type='year': 회사별 마지막 발표 YTD (가장 최신 누계). 부분연도면 partial(라벨은 source.ts).
+월·연 행 계산 = lib/uz_snapshots.py (derive_rows):
+  - 회사별 인접 누계 차를 구간 월수로 고르게 나눈다(나머지는 마지막 달) · 첫 발표가 N월이면 1~N월에.
+  - period_type='year' = 회사별 마지막 누계(부분연도면 partial — 라벨은 source.ts).
+  - 2026-07~ 은 uzavtosanoat 가 발표를 멈춰 경제재정부 4개사 누계(UzDaily 중계)로 잇는다. uzavtosanoat 가
+    다시 발표하면 순위가 높아 다음 실행에서 자동으로 원문으로 바뀐다.
 
 회사 enum (7): UzAuto Motors / Khorezm Auto / ADM Jizzakh / BYD Uzbekistan Factory /
               SamAuto / Asaka Motors / Jizzakh Auto.
@@ -52,6 +53,15 @@ from lib.bootstrap import init_script
 init_script(__file__)
 
 from lib.db import WriteSession  # noqa: E402
+from lib.uz_snapshots import recompute, save_snapshots  # noqa: E402
+
+MANAGED = {'sales': {'uzavtosanoat', 'mef-via-uzdaily'}, 'production': {'uzavtosanoat'}}
+BLOCK_STATUS = (401, 403, 429)
+REQUESTS = {'list': 0, 'article': 0}
+
+
+class Blocked(RuntimeError):
+  """401·403·429 — 차단 신호. 우회하지 않고 즉시 멈춘다."""
 
 BASE = 'https://uzavtosanoat.uz'
 NEWS_LIST_RU = '/ru/news_category/news?page={page}'
@@ -119,7 +129,10 @@ def _normalize(s: str | None) -> str:
 def fetch_news_page(page_ctx, page_num: int) -> list[dict]:
   """News 리스트 페이지에서 보도자료 항목 (url, date) 추출."""
   url = BASE + NEWS_LIST_RU.format(page=page_num)
+  REQUESTS['list'] += 1
   resp = page_ctx.goto(url, wait_until='networkidle')
+  if resp is not None and resp.status in BLOCK_STATUS:
+    raise Blocked(f'{resp.status} {url} — 차단 신호, 즉시 중단')
   if resp is None or resp.status != 200:
     logger.warning(f'  page {page_num}: status={resp.status if resp else "?"}')
     return []
@@ -148,14 +161,20 @@ def fetch_news_body(page_ctx, news_url: str, use_cache: bool = True) -> str | No
   cache_file = CACHE_DIR / f'{slug}.txt'
   if use_cache and cache_file.exists():
     return cache_file.read_text(encoding='utf-8')
+  REQUESTS['article'] += 1
+  time.sleep(0.5)
   try:
     resp = page_ctx.goto(news_url, wait_until='networkidle', timeout=30000)
+    if resp is not None and resp.status in BLOCK_STATUS:
+      raise Blocked(f'{resp.status} {news_url[:60]} — 차단 신호, 즉시 중단')
     if resp is None or resp.status != 200:
       return None
     page_ctx.wait_for_timeout(1500)
     text = page_ctx.eval_on_selector('main, article, body', "el => el.innerText")
     cache_file.write_text(text, encoding='utf-8')
     return text
+  except Blocked:
+    raise
   except Exception as e:
     logger.warning(f'  fetch {news_url[:60]} 실패: {e}')
     return None
@@ -250,56 +269,6 @@ def parse_press_release(text: str) -> dict | None:
   return {'kind': kind, 'year': year, 'last_month': last_m, 'total': total, 'by_company': by_company}
 
 
-def diff_to_monthly(parsed_list: list[dict]) -> list[dict]:
-  """(kind, year)별 YTD 누계 → 월별 차분 + 연 누계 row. 생산/판매는 kind로 분리.
-
-  - 회사별 (last_month → YTD) 타임라인을 만들고 인접 발표 간 차분.
-  - 누락월: delta를 구간 월수로 균등 분배 (나머지는 마지막 달) → lumping 제거, 합계 보존.
-  - 첫 발표가 N월(>1, prev=0): 1~N월 균등 분배 (모든 회사 동일 적용).
-  - period_type='year' = 회사별 마지막 YTD (= 월별 합과 정확히 일치).
-  parsed_list = [{kind, year, last_month, by_company}]."""
-  rows: list[dict] = []
-  src = BASE + '/ru/news_category/news'
-  groups: dict[tuple[str, int], list[dict]] = {}
-  for p in parsed_list:
-    groups.setdefault((p['kind'], p['year']), []).append(p)
-
-  for (kind, year), items in groups.items():
-    # 회사별 (last_month → ytd) — 같은 달 중복 발표는 최신값으로 덮음
-    timeline: dict[str, dict[int, int]] = {}
-    for p in sorted(items, key=lambda x: x['last_month']):
-      for company, ytd_v in p['by_company'].items():
-        timeline.setdefault(company, {})[p['last_month']] = ytd_v
-
-    for company, points in timeline.items():
-      prev_m, prev_ytd = 0, 0
-      for m in sorted(points):
-        ytd_v = points[m]
-        span = m - prev_m
-        if span <= 0:  # 같은 달 재발표(정정) — 최신값만 반영, 월 분배 생략
-          prev_ytd = ytd_v
-          continue
-        delta = ytd_v - prev_ytd
-        base = delta // span  # 구간 균등 분배
-        rem = delta - base * span  # 나머지는 마지막 달에 (합계 = delta 정확 보존)
-        for mm in range(prev_m + 1, m + 1):
-          rows.append({
-            'kind': kind, 'period_type': 'month', 'year_period': f'{year}-{mm:02d}',
-            'company': company, 'brand': '', 'vehicle_model': '',
-            'units': base + (rem if mm == m else 0),
-            'source_type': 'uzavtosanoat', 'source_url': src,
-          })
-        prev_m, prev_ytd = m, ytd_v
-      # 연 누계 (회사별 마지막 발표 YTD)
-      last_m = max(points)
-      rows.append({
-        'kind': kind, 'period_type': 'year', 'year_period': str(year),
-        'company': company, 'brand': '', 'vehicle_model': '', 'units': points[last_m],
-        'source_type': 'uzavtosanoat', 'source_url': src,
-      })
-  return rows
-
-
 def main() -> int:
   parser = argparse.ArgumentParser()
   parser.add_argument('--year-from', type=int, default=2024)
@@ -326,6 +295,8 @@ def main() -> int:
       for p in range(1, args.max_pages + 1):
         try:
           items = fetch_news_page(page, p)
+        except Blocked:
+          raise
         except Exception as e:
           logger.warning(f'  page {p} fetch 실패 (skip): {e}')
           continue
@@ -366,42 +337,30 @@ def main() -> int:
                    f'companies={len(parsed["by_company"])}')
     b.close()
 
-  logger.info(f'sales 보도자료 파싱: {len(parsed_list)}건')
-  rows = diff_to_monthly(parsed_list)
-  logger.info(f'월별 row: {len(rows)}건')
+  logger.info(f'보도자료 파싱: {len(parsed_list)}건 · 외부 요청 {REQUESTS}')
+  snaps = [{
+    'kind': p['kind'], 'year': p['year'], 'last_month': p['last_month'], 'source_type': 'uzavtosanoat',
+    'source_url': p['source_url'], 'publish_date': None,
+    'values': {(c, '', ''): v for c, v in p['by_company'].items()},
+  } for p in parsed_list]
 
-  # 결과 로그
+  with WriteSession() as w:
+    saved = save_snapshots(w, snaps, args.dry_run)
+    result = {kind: recompute(w, kind, 'company', MANAGED[kind], 'latest', args.dry_run, pending=snaps)
+              for kind in ('sales', 'production')}
+  logger.info(f'누계 스냅샷 저장 {saved}행 · 재계산 {result}')
+
   ts = datetime.now(timezone.utc).strftime('%Y%m%dT%H%M%SZ')
   log_path = RUN_LOG_DIR / f'_uzbekistan_sales_run_{ts}.json'
   try:
     with log_path.open('w', encoding='utf-8') as f:
-      json.dump({'parsed_count': len(parsed_list), 'rows': len(rows),
-                 'parsed_sample': parsed_list[:3]},
-                f, ensure_ascii=False, indent=2, default=str)
+      json.dump({'parsed_count': len(parsed_list), 'saved': saved, 'recompute': result,
+                 'parsed_sample': parsed_list[:3]}, f, ensure_ascii=False, indent=2, default=str)
     logger.info(f'결과 로그: {log_path}')
   except Exception as e:
     logger.warning(f'결과 로그 저장 실패: {e}')
 
-  if args.dry_run:
-    print('=== sample rows ===')
-    for r in rows[:10]:
-      print(r)
-    logger.success('dry-run 종료 (DB 쓰기 없음)')
-    return 0
-
-  if not rows:
-    logger.warning('적재할 행 없음')
-    return 1
-
-  with WriteSession() as w:
-    BATCH = 500
-    for i in range(0, len(rows), BATCH):
-      chunk = rows[i:i + BATCH]
-      w.table('uzbekistan_auto_stats').upsert(
-        chunk,
-        on_conflict='kind,period_type,year_period,company,brand,vehicle_model,source_type',
-      ).execute()
-  logger.success(f'uzbekistan_auto_stats upsert 완료: {len(rows)}행')
+  logger.success('dry-run 종료 (DB 쓰기 없음)' if args.dry_run else 'uzbekistan_auto_stats 회사별 갱신 완료')
   return 0
 
 
