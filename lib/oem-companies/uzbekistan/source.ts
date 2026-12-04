@@ -1,6 +1,8 @@
 /**
  * 우즈베키스탄 자동차 시장 — fetch + 'use cache' + aggregate 오케스트레이션.
- * 데이터: uzbekistan_auto_stats (kind=sales|production, source_type=uzavtosanoat|stat-uz).
+ * 데이터: uzbekistan_auto_stats (kind=sales|production).
+ * 출처는 원문 + UzDaily 중계를 「집합」으로 읽는다 — 같은 칸엔 수집기(scripts/lib/uz_snapshots.py)가 순위가 높은
+ * 출처 하나만 남기므로 화면은 출처를 가리지 않고 더한다. 새 출처 = 이 집합 + 그 파일 SOURCE_RANK + CHECK.
  */
 import 'server-only';
 import { cacheLife, cacheTag } from 'next/cache';
@@ -9,6 +11,17 @@ import logger from '@/lib/logger';
 import { createSupabaseAnonClient } from '@/lib/supabase/anon';
 
 const SUPABASE_PAGE_SIZE = 1000;
+
+/** 회사별 판매 — uzavtosanoat 원문 + 경제재정부 발표 UzDaily 중계(2026-07~, 4개사). */
+export const SALES_SOURCES: ReadonlySet<UzbekistanRow['source_type']> = new Set([
+  'uzavtosanoat',
+  'mef-via-uzdaily',
+]);
+/** 차종별 생산 — stat.uz 통계위 원문 + 그 발표의 UzDaily 중계. */
+export const PRODUCTION_MODEL_SOURCES: ReadonlySet<UzbekistanRow['source_type']> = new Set([
+  'stat-uz',
+  'statuz-via-uzdaily',
+]);
 
 export interface UzbekistanRow {
   kind: 'sales' | 'production';
@@ -139,6 +152,13 @@ export interface UzbekistanPageData {
   totalRows: number;
   lastCollectedAt: string | null;
   companies: string[];
+  /** 중계 출처로 메운 구간 안내(차트 아래 한 줄). 중계 행이 없으면 null. */
+  sourceNotes: UzbekistanSourceNotes;
+}
+
+export interface UzbekistanSourceNotes {
+  sales: string | null;
+  production: string | null;
 }
 
 type AnonClient = ReturnType<typeof createSupabaseAnonClient>;
@@ -154,6 +174,8 @@ async function fetchAll(supabase: AnonClient): Promise<UzbekistanRow[]> {
       .select(
         'kind,period_type,year_period,company,brand,vehicle_model,units,source_type,source_url,publish_date,collected_at'
       )
+      // 누계 스냅샷(ytd)은 수집기의 재계산 재료 — 화면은 월·연 행만 쓴다(payload 절감)
+      .neq('period_type', 'ytd')
       .order('kind')
       .order('period_type')
       .order('year_period')
@@ -182,7 +204,7 @@ function periodYear(p: string): string {
 function salesMonthsByYear(rows: UzbekistanRow[]): Map<string, Set<number>> {
   const m = new Map<string, Set<number>>();
   for (const r of rows) {
-    if (r.kind !== 'sales' || r.period_type !== 'month' || r.source_type !== 'uzavtosanoat')
+    if (r.kind !== 'sales' || r.period_type !== 'month' || !SALES_SOURCES.has(r.source_type))
       continue;
     const y = periodYear(r.year_period);
     if (!m.has(y)) m.set(y, new Set());
@@ -203,9 +225,9 @@ function annualYtdLabel(
   return { label: year, isYtd: false };
 }
 
-function aggregateMonthlyByCompany(rows: UzbekistanRow[]): UzbekistanCompanyMonthlyPoint[] {
+export function aggregateMonthlyByCompany(rows: UzbekistanRow[]): UzbekistanCompanyMonthlyPoint[] {
   const months = rows.filter(
-    (r) => r.kind === 'sales' && r.period_type === 'month' && r.source_type === 'uzavtosanoat'
+    (r) => r.kind === 'sales' && r.period_type === 'month' && SALES_SOURCES.has(r.source_type)
   );
   const byPeriod = new Map<string, UzbekistanCompanyMonthlyPoint>();
   for (const r of months) {
@@ -226,15 +248,15 @@ function aggregateMonthlyByCompany(rows: UzbekistanRow[]): UzbekistanCompanyMont
   return [...byPeriod.values()].sort((a, b) => (a.period < b.period ? -1 : 1));
 }
 
-function aggregateAnnualByCompany(rows: UzbekistanRow[]): UzbekistanCompanyMonthlyPoint[] {
+export function aggregateAnnualByCompany(rows: UzbekistanRow[]): UzbekistanCompanyMonthlyPoint[] {
   // year row 우선 사용 (YTD 최신). 없으면 month 합산.
   const yearRows = rows.filter(
-    (r) => r.kind === 'sales' && r.period_type === 'year' && r.source_type === 'uzavtosanoat'
+    (r) => r.kind === 'sales' && r.period_type === 'year' && SALES_SOURCES.has(r.source_type)
   );
   if (yearRows.length === 0) {
     // fallback: month 합산
     const months = rows.filter(
-      (r) => r.kind === 'sales' && r.period_type === 'month' && r.source_type === 'uzavtosanoat'
+      (r) => r.kind === 'sales' && r.period_type === 'month' && SALES_SOURCES.has(r.source_type)
     );
     const byYear = new Map<string, UzbekistanCompanyMonthlyPoint>();
     const monthsByYear = new Map<string, Set<number>>();
@@ -281,38 +303,31 @@ function aggregateAnnualByCompany(rows: UzbekistanRow[]): UzbekistanCompanyMonth
     p.total += r.units;
   }
 
-  // 전년 동기(YoY): 각 연도의 보유 월을 전년에서 같은 월로 합산(회사별). 토글 연동되도록 회사별 보관.
-  const salesMonthSum = new Map<string, Map<string, number[]>>(); // company → year → [1..12]
+  // 전년 동기(YoY) — 회사×월이 올해·전년 «양쪽에 행이 있는 칸»만 비교한다(행 없음 ≠ 0).
+  // 2026-07~ 은 경제재정부 4개사만 있어 나머지 회사는 1~6월까지만 전년과 맞댄다. 회사가 올해 가진 달을
+  // 전년에 다 갖고 있지 않으면 그 회사의 전년값은 비운다(연 행 = 그 달들의 합이라 반쪽 비교가 된다).
+  const salesMonths = new Map<string, Map<string, Map<number, number>>>(); // company → year → month → units
   for (const r of rows) {
-    if (r.kind !== 'sales' || r.period_type !== 'month' || r.source_type !== 'uzavtosanoat')
+    if (r.kind !== 'sales' || r.period_type !== 'month' || !SALES_SOURCES.has(r.source_type))
       continue;
     const y = periodYear(r.year_period);
     const mm = parseInt(r.year_period.slice(-2), 10);
-    if (!salesMonthSum.has(r.company)) salesMonthSum.set(r.company, new Map());
-    const ym = salesMonthSum.get(r.company)!;
-    if (!ym.has(y)) ym.set(y, new Array(13).fill(0));
-    ym.get(y)![mm] += r.units;
+    if (!salesMonths.has(r.company)) salesMonths.set(r.company, new Map());
+    const ym = salesMonths.get(r.company)!;
+    if (!ym.has(y)) ym.set(y, new Map());
+    ym.get(y)!.set(mm, (ym.get(y)!.get(mm) ?? 0) + r.units);
   }
   for (const [y, p] of byYear) {
-    const ms = monthsByYear.get(y);
-    if (!ms || ms.size === 0) continue;
     const prevYear = String(parseInt(y, 10) - 1);
-    const prevMs = monthsByYear.get(prevYear);
-    // 동기 비교는 전년이 당해의 모든 월을 보유할 때만(예: 2024 12월 누락 → 2025 YoY 생략).
-    if (!prevMs || ![...ms].every((m) => prevMs.has(m))) continue;
     const prevObj: Record<string, number> = {};
-    let hasPrev = false;
-    for (const [company, ym] of salesMonthSum) {
-      const arr = ym.get(prevYear);
-      if (!arr) continue;
-      let s = 0;
-      for (const mm of ms) s += arr[mm] ?? 0;
-      if (s > 0) {
-        prevObj[company] = s;
-        hasPrev = true;
-      }
+    for (const company of Object.keys(p.companies)) {
+      const cur = salesMonths.get(company)?.get(y);
+      const prev = salesMonths.get(company)?.get(prevYear);
+      if (!cur || !prev || ![...cur.keys()].every((m) => prev.has(m))) continue;
+      const s = [...cur.keys()].reduce((acc, m) => acc + prev.get(m)!, 0);
+      if (s > 0) prevObj[company] = s;
     }
-    if (hasPrev) p.prev = prevObj;
+    if (Object.keys(prevObj).length > 0) p.prev = prevObj;
   }
 
   return [...byYear.values()].sort((a, b) => (a.period < b.period ? -1 : 1));
@@ -359,10 +374,16 @@ function aggregateModelProductionByYear(
   const keyOf = (r: UzbekistanRow) =>
     dimension === 'brand' ? r.brand : companyOf(r.brand, r.vehicle_model);
   const annual = rows.filter(
-    (r) => r.kind === 'production' && r.period_type === 'year' && r.source_type === 'stat-uz'
+    (r) =>
+      r.kind === 'production' &&
+      r.period_type === 'year' &&
+      PRODUCTION_MODEL_SOURCES.has(r.source_type)
   );
   const monthsAll = rows.filter(
-    (r) => r.kind === 'production' && r.period_type === 'month' && r.source_type === 'stat-uz'
+    (r) =>
+      r.kind === 'production' &&
+      r.period_type === 'month' &&
+      PRODUCTION_MODEL_SOURCES.has(r.source_type)
   );
   const annualYears = new Set(annual.map((r) => r.year_period));
 
@@ -473,10 +494,16 @@ const modelKeyOf = (r: UzbekistanRow) =>
  */
 function aggregateProductionModelYearTable(rows: UzbekistanRow[]): UzbekistanModelYearTable {
   const annual = rows.filter(
-    (r) => r.kind === 'production' && r.period_type === 'year' && r.source_type === 'stat-uz'
+    (r) =>
+      r.kind === 'production' &&
+      r.period_type === 'year' &&
+      PRODUCTION_MODEL_SOURCES.has(r.source_type)
   );
   const months = rows.filter(
-    (r) => r.kind === 'production' && r.period_type === 'month' && r.source_type === 'stat-uz'
+    (r) =>
+      r.kind === 'production' &&
+      r.period_type === 'month' &&
+      PRODUCTION_MODEL_SOURCES.has(r.source_type)
   );
   if (annual.length === 0 && months.length === 0)
     return { columns: [], rows: [], totals: { cells: {}, yoyPct: null } };
@@ -598,10 +625,16 @@ function aggregateProductionModelYearTable(rows: UzbekistanRow[]): UzbekistanMod
  */
 function aggregateModelYearCompare(rows: UzbekistanRow[]): UzbekistanModelYearCompare {
   const annual = rows.filter(
-    (r) => r.kind === 'production' && r.period_type === 'year' && r.source_type === 'stat-uz'
+    (r) =>
+      r.kind === 'production' &&
+      r.period_type === 'year' &&
+      PRODUCTION_MODEL_SOURCES.has(r.source_type)
   );
   const months = rows.filter(
-    (r) => r.kind === 'production' && r.period_type === 'month' && r.source_type === 'stat-uz'
+    (r) =>
+      r.kind === 'production' &&
+      r.period_type === 'month' &&
+      PRODUCTION_MODEL_SOURCES.has(r.source_type)
   );
   if (annual.length === 0 && months.length === 0) return { years: [], byYear: {} };
 
@@ -701,13 +734,13 @@ function aggregateBrandYearSeries(
   });
 }
 
-function aggregateCompanySalesShare(
+export function aggregateCompanySalesShare(
   rows: UzbekistanRow[],
   dimension: 'company' | 'brand' = 'company'
 ): UzbekistanShareRow[] {
-  // annual sales row (uzavtosanoat)
+  // annual sales row (판매 출처 집합)
   const years = rows.filter(
-    (r) => r.kind === 'sales' && r.period_type === 'year' && r.source_type === 'uzavtosanoat'
+    (r) => r.kind === 'sales' && r.period_type === 'year' && SALES_SOURCES.has(r.source_type)
   );
   const monthsByYear = salesMonthsByYear(rows);
   const byYear = new Map<string, Record<string, number>>();
@@ -763,7 +796,7 @@ function aggregateProductionKpi(rows: UzbekistanRow[]): UzbekistanProductionKpi 
  * - 완전 연도(12개월): 최신·직전 완전연도 합계 + YoY (둘 다 완전할 때만).
  * - 최신연도가 부분(예: 1~4월)이면 YTD 카드 + 전년 동월(1~4월) YoY.
  */
-function aggregateKpi(monthly: UzbekistanCompanyMonthlyPoint[]): UzbekistanKpi {
+export function aggregateKpi(monthly: UzbekistanCompanyMonthlyPoint[]): UzbekistanKpi {
   const empty: UzbekistanKpi = {
     totalLatestYear: 0,
     latestYearLabel: '',
@@ -808,12 +841,21 @@ function aggregateKpi(monthly: UzbekistanCompanyMonthlyPoint[]): UzbekistanKpi {
   let ytdYoyPct: number | null = null;
   if (isPartial) {
     ytdLatest = yearTotal(latestYearNum);
-    ytdPrev = latestMonths.reduce(
-      (s, m) => s + (totalByYM.get(`${latestYearNum - 1}-${String(m).padStart(2, '0')}`) ?? 0),
-      0
-    );
+    // YoY 는 회사×월 «공통 칸»만 — 경제재정부 구간(4개사만)에 전년 전 회사 합을 맞대면 줄어 보인다.
+    const byPeriod = new Map(monthly.map((p) => [p.period, p]));
+    let curCommon = 0;
+    for (const m of latestMonths) {
+      const cur = byPeriod.get(`${latestYearNum}-${String(m).padStart(2, '0')}`);
+      const prev = byPeriod.get(`${latestYearNum - 1}-${String(m).padStart(2, '0')}`);
+      if (!cur || !prev) continue;
+      for (const [company, v] of Object.entries(cur.companies)) {
+        if (prev.companies[company] == null) continue;
+        curCommon += v;
+        ytdPrev += prev.companies[company];
+      }
+    }
     ytdLabel = `${latestYearNum} 1~${Math.max(...latestMonths)}월`;
-    ytdYoyPct = ytdPrev > 0 ? ((ytdLatest - ytdPrev) / ytdPrev) * 100 : null;
+    ytdYoyPct = ytdPrev > 0 ? ((curCommon - ytdPrev) / ytdPrev) * 100 : null;
   }
 
   const latestTotal = latestComplete != null ? yearTotal(latestComplete) : 0;
@@ -832,6 +874,35 @@ function aggregateKpi(monthly: UzbekistanCompanyMonthlyPoint[]): UzbekistanKpi {
     ytdPrev,
     ytdYoyPct,
   };
+}
+
+const yymm = (p: string) => `${p.slice(2, 4)}.${p.slice(5, 7)}`;
+
+/** 중계 출처(UzDaily) 월 행이 차지한 구간 → 차트 아래 안내 문구. */
+export function buildSourceNotes(rows: UzbekistanRow[]): UzbekistanSourceNotes {
+  const span = (rs: UzbekistanRow[]) => {
+    const ps = rs.map((r) => r.year_period).sort();
+    return `${yymm(ps[0])}~${yymm(ps[ps.length - 1])}`;
+  };
+  const mef = rows.filter(
+    (r) => r.kind === 'sales' && r.period_type === 'month' && r.source_type === 'mef-via-uzdaily'
+  );
+  const relay = rows.filter(
+    (r) =>
+      r.kind === 'production' && r.period_type === 'month' && r.source_type === 'statuz-via-uzdaily'
+  );
+  let sales: string | null = null;
+  if (mef.length > 0) {
+    const byCompany = new Map<string, number>();
+    for (const r of mef) byCompany.set(r.company, (byCompany.get(r.company) ?? 0) + r.units);
+    const names = [...byCompany.entries()].sort((a, b) => b[1] - a[1]).map(([c]) => c);
+    sales = `${span(mef)}: 경제재정부 발표(UzDaily 중계) — ${names.join('·')} ${names.length}개사만`;
+  }
+  const production =
+    relay.length > 0
+      ? `${span(relay)}: 통계위 발표 UzDaily 중계 — stat.uz 원문이 나오면 자동 교체`
+      : null;
+  return { sales, production };
 }
 
 export async function getUzbekistanData(): Promise<UzbekistanPageData> {
@@ -868,5 +939,6 @@ export async function getUzbekistanData(): Promise<UzbekistanPageData> {
     totalRows: all.length,
     lastCollectedAt,
     companies,
+    sourceNotes: buildSourceNotes(all),
   };
 }

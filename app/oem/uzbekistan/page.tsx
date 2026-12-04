@@ -103,9 +103,13 @@ export default async function UzbekistanPage() {
         <UzbekistanShareDimensionChart
           byBrand={data.salesShareByBrand}
           byCompany={data.companySalesShare}
-          title="판매 점유율 (uzavtosanoat · 회사/브랜드 토글)"
+          title="판매 점유율 (uzavtosanoat·경제재정부 · 회사/브랜드 토글)"
           footer="uzavtosanoat.uz 보도자료 YTD 누계(연 누계). 회사 기준: UzAuto Motors / Khorezm Auto / ADM Jizzakh / BYD Uzbekistan Factory / SamAuto / Asaka Motors 등. 브랜드 기준: Chevrolet(UzAuto+Khorezm) / BYD / KIA·Chery·Haval(=ADM Jizzakh, 회사 합산이라 브랜드 분해 불가) / 그 외는 회사명 유지."
         />
+      )}
+
+      {data.sourceNotes.sales && (
+        <p className="-mt-4 text-xs text-muted-foreground">※ {data.sourceNotes.sales}</p>
       )}
 
       {/* Production KPI 카드 3장 (완성차만 — 엔진 제외) */}
@@ -189,6 +193,10 @@ export default async function UzbekistanPage() {
         title="차종별 생산량 (연도별 + 최신연도 YTD)"
         footer="출처: stat.uz 통계위 보도자료(news-of-committee, 모델별 생산). 만년이 발표된 해(예: 2025)는 연간, 진행 중인 해는 최신 누계(1~N월 YTD). YoY는 동기간 기준. 'Damas/Labo'=Damas+특수승용 합산, 'Tank 500'=GWM. 수입(국가별) 항목은 제외."
       />
+
+      {data.sourceNotes.production && (
+        <p className="-mt-4 text-xs text-muted-foreground">※ {data.sourceNotes.production}</p>
+      )}
 
       {/* 차종별 연간 생산량 — 연도 드롭다운 + 전년 동기 비교 */}
       <UzbekistanModelYearChart
