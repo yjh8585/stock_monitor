@@ -68,6 +68,34 @@ describe('aggregateAnnualByCompany — 전년 동기는 회사×월 공통 칸�
   });
 });
 
+describe('aggregateAnnualByCompany — 전년이 올해 달을 못 덮으면 그해 YoY 생략', () => {
+  it('2024 가 1~11월뿐이면 2025 전년값을 비운다(소규모 회사 하나만 전년값을 받아 +13만% 가 됐다)', () => {
+    const rows = fixture();
+    for (let m = 1; m <= 11; m++) {
+      rows.push(row('sales', 'month', `2024-${mm(m)}`, 'UzAuto Motors', 90, 'uzavtosanoat'));
+      rows.push(row('sales', 'month', `2024-${mm(m)}`, 'Khorezm Auto', 9, 'uzavtosanoat'));
+      rows.push(row('sales', 'month', `2024-${mm(m)}`, 'SamAuto', 1, 'uzavtosanoat'));
+    }
+    rows.push(row('sales', 'year', '2024', 'UzAuto Motors', 990, 'uzavtosanoat'));
+    for (const m of [1, 2]) {
+      rows.push(row('sales', 'month', `2025-${mm(m)}`, 'SamAuto', 5, 'uzavtosanoat'));
+    }
+    rows.push(row('sales', 'year', '2025', 'SamAuto', 10, 'uzavtosanoat'));
+    const y2025 = aggregateAnnualByCompany(rows).find((p) => p.period === '2025')!;
+    expect(y2025.prev).toBeUndefined();
+  });
+
+  it('전년 기록이 아예 없는 신규 회사는 비교에서만 빠지고 나머지 회사는 전년값을 받는다', () => {
+    const rows = fixture();
+    for (let m = 1; m <= 3; m++) {
+      rows.push(row('sales', 'month', `2026-${mm(m)}`, 'Alyans Auto', 3, 'uzavtosanoat'));
+    }
+    rows.push(row('sales', 'year', '2026', 'Alyans Auto', 9, 'uzavtosanoat'));
+    const y2026 = aggregateAnnualByCompany(rows).find((p) => p.period === '2026')!;
+    expect(y2026.prev).toEqual({ 'UzAuto Motors': 1000, 'Khorezm Auto': 60 });
+  });
+});
+
 describe('aggregateKpi — 진행 연도 YoY 는 공통 칸만', () => {
   it('7~10월 Khorezm 빈칸은 전년에서도 빼고 비교한다', () => {
     const kpi = aggregateKpi(aggregateMonthlyByCompany(fixture()));

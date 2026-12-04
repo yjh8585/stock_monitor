@@ -304,8 +304,10 @@ export function aggregateAnnualByCompany(rows: UzbekistanRow[]): UzbekistanCompa
   }
 
   // 전년 동기(YoY) — 회사×월이 올해·전년 «양쪽에 행이 있는 칸»만 비교한다(행 없음 ≠ 0).
-  // 2026-07~ 은 경제재정부 4개사만 있어 나머지 회사는 1~6월까지만 전년과 맞댄다. 회사가 올해 가진 달을
-  // 전년에 다 갖고 있지 않으면 그 회사의 전년값은 비운다(연 행 = 그 달들의 합이라 반쪽 비교가 된다).
+  // 2026-07~ 은 경제재정부 4개사만 있어 나머지 회사는 1~6월까지만 전년과 맞댄다. 전년 기록이 아예 없는
+  // 회사(신규)는 비교에서만 뺀다. 🔴 전년 기록은 있는데 올해 달을 다 덮지 못하는 회사가 하나라도 있으면
+  // 그해 YoY 를 통째로 생략한다 — 차트는 「올해 전체 합 ÷ 전년값 합」이라, 2024 가 1~11월뿐인 2025 에서
+  // 몇 달만 판 소규모 회사 하나만 전년값을 받아 +130,136% 가 나왔다(2026-12-04 화면 확인).
   const salesMonths = new Map<string, Map<string, Map<number, number>>>(); // company → year → month → units
   for (const r of rows) {
     if (r.kind !== 'sales' || r.period_type !== 'month' || !SALES_SOURCES.has(r.source_type))
@@ -320,14 +322,19 @@ export function aggregateAnnualByCompany(rows: UzbekistanRow[]): UzbekistanCompa
   for (const [y, p] of byYear) {
     const prevYear = String(parseInt(y, 10) - 1);
     const prevObj: Record<string, number> = {};
+    let comparable = true;
     for (const company of Object.keys(p.companies)) {
       const cur = salesMonths.get(company)?.get(y);
       const prev = salesMonths.get(company)?.get(prevYear);
-      if (!cur || !prev || ![...cur.keys()].every((m) => prev.has(m))) continue;
+      if (!cur || !prev) continue;
+      if (![...cur.keys()].every((m) => prev.has(m))) {
+        comparable = false;
+        break;
+      }
       const s = [...cur.keys()].reduce((acc, m) => acc + prev.get(m)!, 0);
       if (s > 0) prevObj[company] = s;
     }
-    if (Object.keys(prevObj).length > 0) p.prev = prevObj;
+    if (comparable && Object.keys(prevObj).length > 0) p.prev = prevObj;
   }
 
   return [...byYear.values()].sort((a, b) => (a.period < b.period ? -1 : 1));
