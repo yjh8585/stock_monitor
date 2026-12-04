@@ -259,11 +259,17 @@ def save_snapshots(w, snaps: list[Snapshot], dry_run: bool) -> int:
 
 
 def recompute(w, kind: str, scope: Scope, managed_sources: set[str], year_row: YearRow,
-              dry_run: bool) -> dict:
-  """그 kind·scope·출처의 ytd 전부 → 월·연 행 재계산 → upsert → 옛 행 삭제 → 이중 집계 감시."""
+              dry_run: bool, pending: list[Snapshot] | None = None) -> dict:
+  """그 kind·scope·출처의 ytd 전부 → 월·연 행 재계산 → upsert → 옛 행 삭제 → 이중 집계 감시.
+  pending = 이번 실행에서 막 파싱한 스냅샷(dry-run 은 DB 에 안 써서 여기로 넘겨야 미리보기가 맞다)."""
   rows = [r for r in _read_all(w, kind, managed_sources, ['ytd', 'month', 'year'])
           if in_scope(r, scope, managed_sources)]
-  snaps = rows_to_snapshots(rows)
+  ytd = {_pk(r): r for r in rows if r['period_type'] == 'ytd'}
+  extra = [r for s in (pending or []) if s['kind'] == kind for r in snapshot_to_rows(s)
+           if in_scope(r, scope, managed_sources)]
+  for r in keep_newer_snapshot_rows(list(ytd.values()), extra):
+    ytd[_pk(r)] = r
+  snaps = rows_to_snapshots(list(ytd.values()))
   existing = [r for r in rows if r['period_type'] in ('month', 'year')]
   years, skipped = years_to_recompute(snaps, existing)
   for y in skipped:

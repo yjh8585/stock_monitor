@@ -12,25 +12,22 @@
      Cobalt - 161,152 units; Damas - 93,681 units; ... Special passenger cars - 54,301 units."
     "... produced in Uzbekistan in January 2026. ..." / "... in January-March 2026. ..."
 
-기간 판정:
-  - "in Uzbekistan in <YYYY>." (월 없음)      → 만년 → period_type='year', year_period='YYYY', last_month=12
-  - "in <Month>[-<Month>] <YYYY>"             → YTD 누계 → last_month = to-month
+기간·차종 파싱 = lib/uz_text.py (parse_period_en · parse_models_en · map_model)
+  - 기간 문형: "between January and September 2026"(2026-09~) · "January-March 2026" · "in January 2026" ·
+    만년 "in Uzbekistan in 2025"(→ last_month=12). 1~9월 문형을 못 읽어 생산이 8월에서 멈춘 적이 있다(2026-12-04).
+  - 차종: Damas·Labo·Damas Move·특수승용 → Chevrolet 'Damas/Labo' 합산 · KIA/BYD/Chery/Haval → 브랜드 ·
+    Tank 500 → ('Tank','500') · 수입 국가명 등 모르는 이름은 버린다.
 
 이미지(인포그래픽) 기사:
   2024 이하·2025 일부는 본문이 그림(인포그래픽)으로만 발행됨. 텍스트 파싱 실패 + 생산 slug일 때
   article-body 이미지 → Anthropic 비전(tool_use submit_production)으로 추출(sha256 캐시, 재호출 방지).
   ANTHROPIC_API_KEY 필요(CI Secrets). 키 없으면 이미지 기사는 skip(텍스트만). --no-vision으로 강제 비활성.
 
-적재 (모두 source_type='stat-uz', kind='production'):
-  - period_type='month': 같은 연도 YTD 스냅샷을 last_month 오름차순 차분 (누락월 균등 분배). "매월 생산량"
-  - period_type='year' : last_month=12 스냅샷(만년 기사)이 있으면 그 값으로 적재
-
-모델 정규화 (사용자 명시 + audit):
-  - Cobalt/Tracker/Onix/Spark/Nexia/Gentra/Lacetti/Captiva/Malibu/Equinox/Traverse/Tahoe → Chevrolet 모델
-  - Damas + Labo + Special passenger cars(특수승용) → Chevrolet 'Damas/Labo' 합산
-  - KIA/BYD/Chery/Haval → 브랜드 자체
-  - 'Tank 500' → 브랜드 Tank / 모델 500 (GWM Tank)
-  - 그 외 → 브랜드=이름, 모델=''
+적재 (kind='production', source_type='stat-uz') = lib/uz_snapshots.py:
+  - 기사 하나 = 1~N월 누계 스냅샷 → period_type='ytd' 로 저장(쌓인다).
+  - month·year 행은 DB 에 쌓인 ytd 전부(UzDaily 중계 'statuz-via-uzdaily' 포함)에서 출처 순위로 다시 계산.
+    예전엔 목록에 보이는 기사만으로 덮어써 과거 달이 평균으로 뭉개졌다(2026 1~8월 전부 33,826).
+  - 401·403·429 를 받으면 즉시 중단(Blocked). 실행 끝에 외부 요청 수를 출력한다.
 
 플래그:
   --max-start 800   목록 페이지네이션 최대 start (default 800 = 40 페이지)
@@ -58,6 +55,15 @@ from lib.bootstrap import init_script
 init_script(__file__)
 
 from lib.db import WriteSession  # noqa: E402
+from lib.uz_snapshots import recompute, save_snapshots  # noqa: E402
+from lib.uz_text import accumulate_models, parse_models_en, parse_period_en  # noqa: E402
+
+MODEL_SOURCES = {'stat-uz', 'statuz-via-uzdaily'}
+REQUESTS = {'list': 0, 'article': 0, 'image': 0, 'vision': 0}
+
+
+class Blocked(RuntimeError):
+  """401·403·429 — 차단 신호. 우회하지 않고 즉시 멈춘다."""
 
 BASE = 'https://stat.uz'
 LIST_PATH = '/en/press-center/news-of-committee'
@@ -65,19 +71,6 @@ RUN_LOG_DIR = Path(__file__).resolve().parent
 HEADERS = {'User-Agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36'}
 VERIFY_SSL = os.environ.get('UZ_VERIFY_SSL', '1') != '0'
 SRC_URL = BASE + LIST_PATH
-
-EN_MONTHS = {
-  'january': 1, 'february': 2, 'march': 3, 'april': 4, 'may': 5, 'june': 6,
-  'july': 7, 'august': 8, 'september': 9, 'october': 10, 'november': 11, 'december': 12,
-}
-
-# 모델 → (brand, vehicle_model)
-CHEVROLET_MODELS = {
-  'cobalt', 'tracker', 'onix', 'spark', 'nexia', 'gentra', 'lacetti',
-  'captiva', 'malibu', 'equinox', 'traverse', 'tahoe', 'damas', 'labo',
-}
-DAMAS_LABO_LABELS = {'damas', 'labo', 'special passenger cars', 'specialized passenger cars',
-                     'specialized passenger car', 'special passenger car'}
 
 # 자동차 모델 생산 기사 식별 — 본문에 'passenger cars' + 'produced' + 모델 라인 ≥ MIN_MODEL_LINES
 MIN_MODEL_LINES = 4
@@ -124,14 +117,19 @@ VISION_TOOL = {
 }
 
 
-def fetch(url: str) -> str | None:
+def fetch(url: str, kind: str = 'article') -> str | None:
+  REQUESTS[kind] += 1
   try:
     r = requests.get(url, headers=HEADERS, timeout=40, verify=VERIFY_SSL)
-    r.raise_for_status()
-    return r.text
   except Exception as e:
     logger.warning(f'  fetch 실패 {url[:70]}: {e}')
     return None
+  if r.status_code in (401, 403, 429):
+    raise Blocked(f'{r.status_code} {url[:70]} — 차단 신호, 즉시 중단')
+  if r.status_code != 200:
+    logger.warning(f'  fetch 실패 {url[:70]}: HTTP {r.status_code}')
+    return None
+  return r.text
 
 
 def article_body(html: str) -> str:
@@ -142,67 +140,6 @@ def article_body(html: str) -> str:
   body = m.group(1) if m else ''
   body = re.sub(r'<[^>]+>', ' ', body)
   return re.sub(r'\s+', ' ', body).strip()
-
-
-def parse_period(text: str) -> tuple[int, int] | None:
-  """(year, last_month) 반환. 만년이면 last_month=12. 실패 시 None."""
-  # 월 범위/단일월 우선: 'in Uzbekistan in January-March 2026' / 'in January 2026'
-  mm = re.search(
-    r'in\s+([A-Za-z]+)(?:\s*[-–—]\s*([A-Za-z]+))?\s+(\d{4})', text, re.IGNORECASE)
-  if mm:
-    from_m = EN_MONTHS.get(mm.group(1).lower())
-    to_m = EN_MONTHS.get((mm.group(2) or mm.group(1)).lower())
-    if from_m and to_m:
-      return (int(mm.group(3)), to_m)
-  # 만년: 'produced in Uzbekistan in 2025'
-  ym = re.search(r'in\s+Uzbekistan\s+in\s+(\d{4})\b', text, re.IGNORECASE)
-  if ym:
-    return (int(ym.group(1)), 12)
-  return None
-
-
-def parse_models(text: str) -> dict[tuple[str, str], int]:
-  """모델 라인 파싱 → {(brand, model): units}. 본문 전체에서 'Name - N units' finditer."""
-  pairs = [
-    (m.group(1).strip(), int(m.group(2).replace(',', '')))
-    for m in re.finditer(r'([A-Za-z][A-Za-z0-9 ]*?)\s*[-–—]\s*([\d,]+)\s*units?\b', text)
-  ]
-  return _accumulate(pairs)
-
-
-def _map_one(name: str) -> tuple[str, str] | None:
-  """모델/브랜드명 → (brand, vehicle_model). Damas/Labo·Special는 '__DAMAS__' 센티넬. 미인식 None(skip)."""
-  low = name.lower().strip().strip('"“”')
-  if low in DAMAS_LABO_LABELS:
-    return ('__DAMAS__', '')
-  if 'lacetti' in low or 'gentra' in low:
-    return ('Chevrolet', 'Lacetti-Gentra')
-  if low in CHEVROLET_MODELS:
-    return ('Chevrolet', name.strip().title())
-  if low in ('kia', 'byd', 'chery', 'haval'):
-    return ({'kia': 'KIA', 'byd': 'BYD', 'chery': 'Chery', 'haval': 'Haval'}[low], '')
-  if low.startswith('tank'):
-    return ('Tank', name.split(maxsplit=1)[1] if ' ' in name else '')
-  if low.startswith('lada'):
-    return ('LADA', '')
-  return None  # 미인식(수입 국가명 등) skip — 차종 화이트리스트만
-
-
-def _accumulate(pairs: list[tuple[str, int]]) -> dict[tuple[str, str], int]:
-  """(name, units) 목록 → {(brand, model): units}. Damas+Special+Labo는 'Damas/Labo' 합산."""
-  out: dict[tuple[str, str], int] = {}
-  damas = 0
-  for name, units in pairs:
-    k = _map_one(name)
-    if k is None:
-      continue
-    if k[0] == '__DAMAS__':
-      damas += units
-      continue
-    out[k] = out.get(k, 0) + units
-  if damas > 0:
-    out[('Chevrolet', 'Damas/Labo')] = out.get(('Chevrolet', 'Damas/Labo'), 0) + damas
-  return out
 
 
 def article_image(html: str) -> str | None:
@@ -221,13 +158,18 @@ def article_image(html: str) -> str | None:
 
 
 def download_image(url: str) -> bytes | None:
+  REQUESTS['image'] += 1
   try:
     r = requests.get(url, headers=HEADERS, timeout=40, verify=VERIFY_SSL)
-    r.raise_for_status()
-    return r.content
   except Exception as e:
     logger.warning(f'  이미지 다운로드 실패 {url[:70]}: {e}')
     return None
+  if r.status_code in (401, 403, 429):
+    raise Blocked(f'{r.status_code} {url[:70]} — 차단 신호, 즉시 중단')
+  if r.status_code != 200:
+    logger.warning(f'  이미지 다운로드 실패 {url[:70]}: HTTP {r.status_code}')
+    return None
+  return r.content
 
 
 def call_anthropic_for_image(client, img_bytes: bytes, media_type: str) -> dict | None:
@@ -249,6 +191,7 @@ def call_anthropic_for_image(client, img_bytes: bytes, media_type: str) -> dict 
       'production by model (e.g. imports by country, tires, seats, registrations), return '
       'an empty models array. Call submit_production.'
     )
+    REQUESTS['vision'] += 1
     try:
       msg = client.messages.create(
         model=ANTHROPIC_MODEL,
@@ -280,7 +223,7 @@ def call_anthropic_for_image(client, img_bytes: bytes, media_type: str) -> dict 
   if len(models) < MIN_MODEL_LINES:
     return None
   pairs = [(m['name'], int(m['units'])) for m in models if m.get('name') and m.get('units') is not None]
-  return {'year': int(raw['year']), 'last_month': int(raw['last_month']), 'models': _accumulate(pairs)}
+  return {'year': int(raw['year']), 'last_month': int(raw['last_month']), 'models': accumulate_models(pairs)}
 
 
 def discover_articles(max_start: int) -> list[str]:
@@ -290,7 +233,7 @@ def discover_articles(max_start: int) -> list[str]:
   seen_set: set[str] = set()
   fail_streak = 0
   for start in range(0, max_start + 1, 20):
-    html = fetch(f'{BASE}{LIST_PATH}?start={start}')
+    html = fetch(f'{BASE}{LIST_PATH}?start={start}', 'list')
     if not html:
       fail_streak += 1
       if fail_streak >= 4:  # 연속 fetch 실패 시에만 중단 (빈 결과 페이지는 계속)
@@ -303,49 +246,6 @@ def discover_articles(max_start: int) -> list[str]:
         seen.append(slug)
     time.sleep(0.15)
   return seen
-
-
-def diff_to_monthly(by_year: dict[int, list[dict]]) -> list[dict]:
-  """연도별 YTD 스냅샷 → 월별 차분 (모델별, 누락월 균등 분배) + 만년 year row."""
-  rows: list[dict] = []
-  for year, snaps in by_year.items():
-    # 모델별 (last_month → units)
-    timeline: dict[tuple[str, str], dict[int, int]] = {}
-    annual_models: dict[tuple[str, str], int] | None = None
-    for s in sorted(snaps, key=lambda x: x['last_month']):
-      for key, units in s['models'].items():
-        timeline.setdefault(key, {})[s['last_month']] = units
-      if s['last_month'] == 12:
-        annual_models = s['models']
-    for key, points in timeline.items():
-      brand, model = key
-      prev_m, prev_v = 0, 0
-      for m in sorted(points):
-        v = points[m]
-        span = m - prev_m
-        if span <= 0:
-          prev_v = v
-          continue
-        delta = v - prev_v
-        base = delta // span
-        rem = delta - base * span
-        for mm in range(prev_m + 1, m + 1):
-          rows.append({
-            'kind': 'production', 'period_type': 'month', 'year_period': f'{year}-{mm:02d}',
-            'company': '', 'brand': brand, 'vehicle_model': model,
-            'units': base + (rem if mm == m else 0),
-            'source_type': 'stat-uz', 'source_url': SRC_URL,
-          })
-        prev_m, prev_v = m, v
-    # 만년 (12월 스냅샷 있을 때만)
-    if annual_models:
-      for (brand, model), units in annual_models.items():
-        rows.append({
-          'kind': 'production', 'period_type': 'year', 'year_period': str(year),
-          'company': '', 'brand': brand, 'vehicle_model': model, 'units': units,
-          'source_type': 'stat-uz', 'source_url': SRC_URL,
-        })
-  return rows
 
 
 def main() -> int:
@@ -375,8 +275,7 @@ def main() -> int:
   slugs = discover_articles(args.max_start)
   logger.info(f'자동차 기사 후보: {len(slugs)}개')
 
-  by_year: dict[int, list[dict]] = {}
-  parsed_n = 0
+  snaps: list = []
   vision_n = 0
   for slug in slugs:
     html = fetch(f'{BASE}{LIST_PATH}/{slug}')
@@ -388,8 +287,8 @@ def main() -> int:
 
     # 1) 텍스트 경로
     if body and CAR_KEYWORDS.search(body):
-      models = parse_models(body)
-      per = parse_period(body)
+      models = parse_models_en(body)
+      per = parse_period_en(body)
       if len(models) >= MIN_MODEL_LINES and per is not None:
         year, last_m = per
 
@@ -410,46 +309,38 @@ def main() -> int:
       continue
     if year < args.year_from:
       continue
-    by_year.setdefault(year, []).append({'last_month': last_m, 'models': models, 'slug': slug})
-    parsed_n += 1
+    snaps.append({
+      'kind': 'production', 'year': year, 'last_month': last_m, 'source_type': 'stat-uz',
+      'source_url': f'{BASE}{LIST_PATH}/{slug}', 'publish_date': None,
+      'values': {('', brand, model): units for (brand, model), units in models.items()},
+    })
     logger.debug(f'  {year} 1-{last_m}월: models={len(models)} ({slug[:30]})')
     time.sleep(0.15)
 
   logger.info(f'  (이미지 비전 추출 {vision_n}건 포함)')
+  by_year = sorted({(s['year'], s['last_month']) for s in snaps})
+  logger.info(f'파싱 성공: {len(snaps)}건 / (연도, 마지막 달) {by_year}')
+  logger.info(f'외부 요청: {REQUESTS} · 합 {sum(REQUESTS.values())}')
 
-  logger.info(f'파싱 성공: {parsed_n}건 / 연도 {sorted(by_year)}')
-  rows = diff_to_monthly(by_year)
-  logger.info(f'적재 row: {len(rows)}건')
+  with WriteSession() as w:
+    saved = save_snapshots(w, snaps, args.dry_run)
+    result = recompute(w, 'production', 'model', MODEL_SOURCES, 'full_year_only', args.dry_run,
+                       pending=snaps)
+  logger.info(f'누계 스냅샷 저장 {saved}행 · 재계산 {result}')
 
   ts = datetime.now(timezone.utc).strftime('%Y%m%dT%H%M%SZ')
   log_path = RUN_LOG_DIR / f'_uzbekistan_prodmodels_run_{ts}.json'
   try:
-    summary = {y: sorted(s['last_month'] for s in v) for y, v in by_year.items()}
-    log_path.write_text(json.dumps({'parsed': parsed_n, 'rows': len(rows), 'by_year_months': summary},
-                                    ensure_ascii=False, indent=2), encoding='utf-8')
+    log_path.write_text(json.dumps({'snapshots': by_year, 'saved': saved, 'recompute': result,
+                                    'requests': REQUESTS}, ensure_ascii=False, indent=2), encoding='utf-8')
     logger.info(f'결과 로그: {log_path}')
   except Exception as e:
     logger.warning(f'로그 저장 실패: {e}')
 
   if args.dry_run:
-    print('=== sample rows ===')
-    for r in rows[:12]:
-      print(r)
     logger.success('dry-run 종료 (DB 쓰기 없음)')
-    return 0
-
-  if not rows:
-    logger.warning('적재할 행 없음')
-    return 1
-
-  with WriteSession() as w:
-    BATCH = 500
-    for i in range(0, len(rows), BATCH):
-      w.table('uzbekistan_auto_stats').upsert(
-        rows[i:i + BATCH],
-        on_conflict='kind,period_type,year_period,company,brand,vehicle_model,source_type',
-      ).execute()
-  logger.success(f'uzbekistan_auto_stats upsert 완료: {len(rows)}행')
+  else:
+    logger.success('uzbekistan_auto_stats 생산(차종) 갱신 완료')
   return 0
 
 
