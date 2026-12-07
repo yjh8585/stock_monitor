@@ -55,6 +55,7 @@ URL/PDF/유튜브를 입력하면 `POST /api/posts`가 메타만 즉시 INSERT(`
    - 단, **컴포넌트 코드(렌더러) 변경은 배포(빌드)** 가 있어야 반영된다. 무효화는 데이터 변경용.
 
 > 게시 뒤 운영 화면 확인 = `python scripts/yt_report/verify.py --ids <id들> --mark <그림 Storage 폴더>`(회차 파일 없이 돈다 · raw `**`·그림 깨짐·콘솔 에러). 자체 조사·ChatGPT 질의 기반 글도 **회차 끝에 작업방식 회고**를 남긴다(사용자 선택 2026-12-03 · wrap-up 3단계).
+> **마크다운 한 편을 그대로 올리는 공용 스크립트 = `scripts/publish_markdown.py`**(2026-12-07 · 위 2·3의 중복 가드와 무효화를 한다 · `--confidential`·`--update-id`·`--dry-run` · 결과는 stdout 마지막 줄 JSON). agents 키움 웹의 「머스크 경영 조언」 게시 버튼이 이것을 부른다. 그림·첨부가 붙는 회차는 아래처럼 임시 스크립트로.
 > 직접 작성·적재 스크립트는 `scripts/_*` 임시로 만들고 작업 후 정리(폴더 `.gitignore`가 새 산출물 무시). DB 접근 env는 `.env.local`(`NEXT_PUBLIC_SUPABASE_URL`/`SUPABASE_SERVICE_ROLE_KEY`).
 > ⚠️ git 에서 빠지는 `scripts/_*.ts`·`.mts` 도 **eslint 는 검사한다** — 임시 스크립트의 lint 오류로 `check-all` 이 실패한다(2026-10-29 `react/no-children-prop`). 작업이 끝나면 지우거나 lint 를 통과시킬 것.
 > ⚠️ 변환 산출 마크다운은 `.prettierignore`의 `scripts/_*.md`로 제외돼 있다 — **prettier 를 태우면 표에 패딩이 들어가 DB 적재본과 달라진다.**
