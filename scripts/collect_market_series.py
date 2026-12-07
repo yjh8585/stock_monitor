@@ -35,6 +35,10 @@ FRED_CSV_URL = 'https://fred.stlouisfed.org/graph/fredgraph.csv'
 # 한국 주요 지수는 yfinance(^KS11/^KQ11)가 당일 종가를 하루 이상 늦게 제공하므로
 # KRX(pykrx)에서 직접 수집한다. 값 체계는 yfinance와 동일해 과거 데이터와 연속된다.
 KRX_INDEX_CODES = {'KOSPI': '1001', 'KOSDAQ': '2001'}
+# KRX 로그인이 막히면 같은 값 체계의 yfinance 지수로 채운다. 2026-08-14부터 KRX 계정이
+# 「비밀번호 변경 필요」(CD010)로 로그인이 거부되고 사용자는 비밀번호를 바꾸지 않기로 했다(2026-12-07).
+# 겹친 53일(2026-06~08-14) 종가 차이 0%를 실측했다. 대신 당일 종가는 하루 늦게 들어올 수 있다.
+KRX_YF_FALLBACK = {'KOSPI': '^KS11', 'KOSDAQ': '^KQ11'}
 
 
 def _fetchYfDaily(series_code: str, yf_symbol: str, start: str, end: str) -> list[dict]:
@@ -116,6 +120,24 @@ def _fetchKrxIndexDaily(series_code: str, krx_code: str, start: date, end: date)
   return rows
 
 
+def _fetchKrIndexRows(code: str, label: str, krx_ready: bool, start: date, end: date,
+                      start_str: str, yf_end_str: str) -> list[dict]:
+  """코스피·코스닥 일봉: KRX가 1차, 로그인 불가·호출 실패·빈 응답이면 yfinance로 대체한다."""
+  rows: list[dict] = []
+  if krx_ready:
+    krx_code = KRX_INDEX_CODES[code]
+    logger.info(f"{code} ({label}) KRX 수집 — {krx_code}")
+    try:
+      rows = _fetchKrxIndexDaily(code, krx_code, start, end)
+    except Exception as e:
+      logger.error(f"{code}: KRX 호출 실패 ({krx_code}) — {e}")
+  if rows:
+    return rows
+  sym = KRX_YF_FALLBACK[code]
+  logger.warning(f"{code}: KRX 수집 불가 — yfinance {sym} 로 대체")
+  return _fetchYfDaily(code, sym, start_str, yf_end_str)
+
+
 def collectMarketSeries() -> None:
   """market_series의 yf_symbol/fred_symbol/KRX 지수 시리즈를 수집·upsert한다."""
   end = date.today()
@@ -147,16 +169,7 @@ def collectMarketSeries() -> None:
     code = row['series_code']
     label = row.get('label', '')
     if code in KRX_INDEX_CODES:
-      if not krx_ready:
-        logger.warning(f"{code}: KRX 로그인 불가 — 건너뜀")
-        continue
-      krx_code = KRX_INDEX_CODES[code]
-      logger.info(f"{code} ({label}) KRX 수집 — {krx_code}")
-      try:
-        rows = _fetchKrxIndexDaily(code, krx_code, start, end)
-      except Exception as e:
-        logger.error(f"{code}: KRX 호출 실패 ({krx_code}) — {e}")
-        rows = []
+      rows = _fetchKrIndexRows(code, label, krx_ready, start, end, start_str, yf_end_str)
     elif row.get('yf_symbol'):
       sym = row['yf_symbol']
       logger.info(f"{code} ({label}) yfinance 수집 — {sym}")

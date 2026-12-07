@@ -536,7 +536,7 @@ MarkLines 중국 전용 엑셀 3종을 그대로 담는다(전 세계 생산 `oe
 
 | series_code | trade_date | close |  
 인덱스: (series_code, trade_date DESC)  
-수집(`collect_market_series.py`): KOSPI·KOSDAQ는 KRX(pykrx `get_index_ohlcv`, `KRX_ID`/`KRX_PW` 로그인 필요 — 야후 `^KS11`/`^KQ11` 당일 지연 회피), 그 외 지수·금/은·국채·원자재는 yfinance(`end`는 exclusive라 +1일 보정), 일부는 FRED. 출처 표기는 `market_series.source`.
+수집(`collect_market_series.py`): KOSPI·KOSDAQ는 KRX(pykrx `get_index_ohlcv`, `KRX_ID`/`KRX_PW` 로그인 필요 — 야후 `^KS11`/`^KQ11` 당일 지연 회피)가 1차이고, 로그인 불가·호출 실패·빈 응답이면 야후 `^KS11`/`^KQ11` 로 대체한다(`KRX_YF_FALLBACK` · 2026-08-14부터 계정이 「비밀번호 변경 필요」라 실제로는 대체 갈래가 돈다 · 값 체계 동일 실측 2026-12-07), 그 외 지수·금/은·국채·원자재는 yfinance(`end`는 exclusive라 +1일 보정), 일부는 FRED. 출처 표기는 `market_series.source`.
 철·구리·알루미늄 지역 비교(2026-11-09): `STEEL_KR`(철광석)·`COPPER_LME`·`ALU_LME` 는 KOMIS(`lib/komis.py` · `collect_komis_lme.py`), `COPPER_KR`·`ALU_KR` 는 조달청 비축 판매가 게시판(`collect_pps_metals.py`), `HRC_CN`·`ALU_CN` 은 SHFE 일별 JSON(`collect_shfe.py`) — 모두 `collect-steel-kr.yml`. 미국 알루미늄은 COMEX 선물(`ALU`)이 아니라 `ALU_LME` + 중서부 프리미엄 `ALU_MWP`(야후 `AUP=F` · `collect_market_series.py`)다. **DB 에는 발표처 원 단위·세금 포함 그대로** 두고, 원자재 화면 상단 비교 차트만 `lib/commodityUnits.ts` 로 USD/t·세금 제외 환산한다.
 
 #### `market_series_live` — 지수·원자재 라이브 끝점 (현재가)
