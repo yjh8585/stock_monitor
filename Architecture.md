@@ -873,7 +873,7 @@ GHA runner: sync_management_excel.py (apply)
 | 뉴스 | collect-news | 4시간 |
 | 감성 | analyze-board-sentiment | 일간 |
 | DART | collect-dart-audit (shard 8), collect-dart-labor | 분기 / 일간 |
-| 매크로 | collect-macro-outlook(**비활성** 2026-10-02), collect-market-series, collect-market-series-live | 일간 / 주간 / 매시간 |
+| 매크로 | collect-macro-outlook(**비활성** 2026-10-02), collect-market-series, collect-market-series-live, collect-fx-forecast(원/달러 전망 카드 · 월 08:00) | 일간 / 주간 / 매시간 / 주간 |
 | 해운·철강 | collect-shipping, collect-steel-kr (철광석 · KOMIS LME 구리·알루미늄 · 조달청 구리·알루미늄 · SHFE 열연·알루미늄 — 단계별 `!cancelled()`) | 일간 |
 | 원자재 | collect-dubai-oil | 일간 |
 | 글로벌 스냅샷 | collect-global-snapshot | 일간 |
