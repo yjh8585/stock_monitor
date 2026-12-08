@@ -1,3 +1,5 @@
+import { connection } from 'next/server';
+import { Suspense } from 'react';
 import SeriesChart from '@/components/charts/SeriesChart';
 import FxForecastCard from '@/components/fx/FxForecastCard';
 import { currentYear, todaySeoul } from '@/lib/currentYear';
@@ -20,34 +22,32 @@ const SERIES_COLOR: Record<string, string> = {
   EURUSD: '#ef4444',
 };
 
+/**
+ * 전망 카드 — 오늘 날짜(6개월 흐림·연도 탭)가 필요해 요청 시점에 그린다.
+ * cacheComponents 는 요청 데이터 없이 new Date() 를 부르면 빌드(사전 렌더)를 멈춘다 →
+ * connection() 뒤에서 날짜를 읽고, 나머지 차트는 그대로 사전 렌더되게 Suspense 로 이 칸만 가른다.
+ */
+async function FxForecastSlot() {
+  const rows = await getUsdKrwForecasts();
+  await connection();
+  return <FxForecastCard rows={rows} current={currentYear()} today={todaySeoul()} />;
+}
+
 export default async function FxPage() {
-  const [
-    usd,
-    eur,
-    cny,
-    dxy,
-    eurusd,
-    metas,
-    usdLive,
-    eurLive,
-    cnyLive,
-    dxyLive,
-    eurusdLive,
-    usdForecasts,
-  ] = await Promise.all([
-    getExchangeRateSeries('USD'),
-    getExchangeRateSeries('EUR'),
-    getExchangeRateSeries('CNY'),
-    getMarketSeries('DXY'),
-    getMarketSeries('EURUSD'),
-    getSeriesMetaByCategory('fx_extra'),
-    getLiveExchangeRate('USD'),
-    getLiveExchangeRate('EUR'),
-    getLiveExchangeRate('CNY'),
-    getMarketSeriesLive('DXY'),
-    getMarketSeriesLive('EURUSD'),
-    getUsdKrwForecasts(),
-  ]);
+  const [usd, eur, cny, dxy, eurusd, metas, usdLive, eurLive, cnyLive, dxyLive, eurusdLive] =
+    await Promise.all([
+      getExchangeRateSeries('USD'),
+      getExchangeRateSeries('EUR'),
+      getExchangeRateSeries('CNY'),
+      getMarketSeries('DXY'),
+      getMarketSeries('EURUSD'),
+      getSeriesMetaByCategory('fx_extra'),
+      getLiveExchangeRate('USD'),
+      getLiveExchangeRate('EUR'),
+      getLiveExchangeRate('CNY'),
+      getMarketSeriesLive('DXY'),
+      getMarketSeriesLive('EURUSD'),
+    ]);
 
   // 차트 끝점만 라이브 가격으로 갱신 (과거 종가는 그대로)
   const usdData = appendLivePoint(usd, usdLive);
@@ -78,7 +78,9 @@ export default async function FxPage() {
             data={usdData}
             color={SERIES_COLOR.USDKRW}
           />
-          <FxForecastCard rows={usdForecasts} current={currentYear()} today={todaySeoul()} />
+          <Suspense fallback={<div className="rounded-xl bg-card p-3 ring-1 ring-foreground/10" />}>
+            <FxForecastSlot />
+          </Suspense>
           <SeriesChart
             title="EUR/KRW"
             unit="KRW"
