@@ -39,6 +39,20 @@
 
 - 「이번 작업과 무관한 실패랑 미룬 사소한 것 8건도 확인해서 작업해」 — 무관한 실패 = `verify_docs.py`(gotchas-data-collection.md 상한 초과) · `verify_memory_index.py`(12-03 갈고리 184자)
 
+### 2026-12-09 추가 6 (해외 IB 전망 — D1 을 바꾸는 지시)
+
+> https://marketin.edaily.co.kr/News/ReadE?newsId=01141446645676224
+> 여기 보니까 해외 증권사 환율 전망도 나오는데 수집해서 보여줄 순 없나?
+
+- 방향 질문 = 「정기 원천부터 조사 (추천)」
+- 국제금융센터 「[주간] 주요 투자은행 환율전망」 PDF 를 찾은 뒤 = 「너가 직접 해봐」 → 확인 결과 **기관회원 전용**(일반회원은 「경제·금융 전망자료 제외」 · 미리보기 → 로그인 화면) · robots.txt 도 검색엔진 외 전체 차단 → 쓰지 않는다
+- 남은 길 질문 = 「뉴스 기사로 수집」
+- 「예상되는 비용도 정리해줘」
+- 표시 방식 질문(기사 숫자 대부분 「내년 말 시점」 ↔ 카드는 연평균·범위) = 「지금 표에 버튼을 넣어서 국내/해외를 선택하면 바뀌게 해.」
+- 「그리고 여기서 소급까지 실행하고 지시서나 규칙, 코드 등 업데이트 한 다음에 gha에 올려」
+- 실행 방식 = 「내가 직접 진행」(추천 버튼 — 메인이 직접 구현)
+- S2-Task 1 에서 구글 뉴스 링크를 원문으로 못 풀어 원천 질문(네이버 API 허브 키 / 언론사 RSS / 중단) = **「지금은 중단」** → 2단계 중단. 코드·테이블은 만들지 않았다.
+
 ## 조사로 확인한 사실 (2026-12-08)
 
 - 네이버 모바일 API `m.stock.naver.com/api/research/economy?page=N&pageSize=100` 이 200 으로 응답한다. 기존 수집기는 industry·company 만 쓴다. `debenture`(채권)·`invest`(투자정보)도 200 이고 `market_info` 는 404 다.
@@ -306,3 +320,149 @@
 | 카드 외곽 스타일                               | 그대로 재사용           | `SeriesChart` 의 외곽 클래스                                                                                        |
 | 탭·표                                          | 그대로 재사용           | `components/ui/tabs` · 일반 `<table>`                                                                               |
 | GHA 틀                                         | 그대로 재사용           | `collect-macro-outlook.yml`                                                                                         |
+
+---
+
+# 2단계 — 해외 IB 전망(뉴스 기사) 구현 계획 (2026-12-09)
+
+> ⛔ **중단(2026-12-09 사용자 선택 「지금은 중단」)** — S2-Task 1 에서 구글 뉴스 RSS 링크를 원문 주소로 풀 수 없었다(아래 「조사로 확인한 사실」). 다시 열 때는 원천부터 정한다: 네이버 API 허브 키(사용자 발급) 또는 언론사 RSS. 테이블·화면·검사기 설계(D12~D16 · Task 2~8)는 원천만 바꾸면 그대로 쓸 수 있다.
+
+> **For agentic workers:** REQUIRED SUB-SKILL: Use superpowers:subagent-driven-development (recommended) or superpowers:executing-plans to implement this plan task-by-task. Steps use checkbox (`- [ ]`) syntax for tracking.
+
+**Goal:** 뉴스 기사에 인용된 해외 IB 의 원/달러 전망(대상 연도 연말 값 · 있으면 연평균)을 뽑아, 환율 전망 카드의 「국내 | 해외」 버튼으로 바꿔 보여 준다.
+
+**Architecture:** 구글 뉴스 RSS(질의 한·영) → 제목 필터 → 구글 우회 링크를 원문 주소로 풀기 → 본문 텍스트 → 하이쿠 JSON → 근거 문장 원문 대조(1단계 `_locate_evidence` 재사용) → 새 테이블 `fx_forecasts_ib` upsert. 화면은 같은 카드에 토글 하나, 캐시 태그는 기존 `fx_forecasts` 를 같이 쓴다. 자동 실행은 기존 `collect-fx-forecast.yml` 에 단계 추가.
+
+**Tech Stack:** 1단계와 같음 + `beautifulsoup4`(이미 설치) — 새 의존성 없음
+
+**Spec:** 이 문서 「사용자 지시 원문 · 2026-12-09 추가 6」 + 아래 「확정된 결정(2단계)」
+
+## 조사로 확인한 사실 (2026-12-09)
+
+- 국제금융센터 「[주간] 주요 투자은행 환율전망」(매주 PDF)은 **기관회원 전용**이다 — 일반회원 안내에 「경제·금융 전망자료 제외」, 미리보기 → 「로그인이 필요한 서비스」. robots.txt 도 검색엔진 외 전체 차단. 연합인포맥스 「IB외환전망통합」은 유료 단말기. KB 「중장기 달러-원 전망」 표는 국내 딜러.
+- 이데일리 마켓in 2026-12-07 「내년 말 환율 1200원대로 내려간다」 — IB 11곳 자체 집계, 이름·숫자가 함께 나온 곳은 5곳(씨티 1,267 · 골드만 1,280 · ING 1,275 · SG 1,400 · 웰스파고 1,300~1,320). 기준은 「내년 말」.
+- 구글 뉴스 RSS 실측(질의 6개 · `when:90d`) — 중복 제거 뒤 90일 278건. 해외 IB 원/달러 숫자가 실린 것은 제목 어림으로 약 1/4. 같은 소식을 여러 언론사가 반복한다(바클레이즈 「내년 말 1,230원」 6곳). 측정 스크립트는 스크래치(`probe_ib_news.py`)에만 두었다.
+- **S2-Task 1 결과(2026-12-09) — 구글 뉴스 링크는 원문 주소로 못 푼다 → D17 ① 중단 조건.** 링크 3개 시험: 주소 속 인코딩에 원문 URL 이 없고(`AU_yq…` 토큰뿐), 따라가도 200 으로 `news.google.com` 에 머문다. 원문을 얻으려면 구글 내부 비공개 호출(batchexecute)을 흉내 내야 해서 쓰지 않는다.
+- 대안 확인: 네이버 검색 API 는 네이버클라우드 「NAVER API HUB」로 이관됐다 — `GET https://naverapihub.apigw.ntruss.com/search/v1/news` · 헤더 `X-NCP-APIGW-API-KEY-ID`/`X-NCP-APIGW-API-KEY` · 응답에 `originallink`(원문 URL) · display ≤100 · start ≤1000 · sort `date`. 요금은 「한시적 무료, 유료 전환 시 사전 공지」 · 무료 한도는 문서마다 하루 25,000회 / 월 775,000건으로 갈린다 · 기존 developers.naver.com 키는 못 쓴다. 이 레포엔 네이버 검색 키가 없다.
+
+## 확정된 결정 (2단계)
+
+| #   | 결정                                                                                          | 근거                   |
+| --- | --------------------------------------------------------------------------------------------- | ---------------------- |
+| D11 | 해외 칸 원천 = 구글 뉴스 RSS 검색(한 4 · 영 2 질의). 국내 칸은 D1 그대로 · 퍼플렉시티 금지    | 추가 6 「뉴스 기사로」 |
+| D12 | 해외 기관 숫자만 뽑는다. 국내 기관 · 여러 곳 평균 · 출처 없는 「시장 전망」은 버린다          | 추가 6 「해외 증권사」 |
+| D13 | 값 = 대상 연도 연말(필수) + 연평균(있으면). 근거 문장 원문 대조는 D3 규칙 재사용              | 표시 방식 질문 응답    |
+| D14 | 저장 = 새 테이블 `fx_forecasts_ib` + 읽은 기사 `fx_forecast_news_scans`(키 = 원문 URL)        | (내 판단) 아래 상세    |
+| D15 | 기관 × 대상 연도당 최신 기사 1줄(D5) · 6개월 흐림·요약 제외(D7) 그대로                        | 1단계 결정 재사용      |
+| D16 | 카드 머리에 「국내 \| 해외」 버튼. 기본 = 국내. 연도 탭 규칙(D8)은 각 칸 줄 기준              | 추가 6 사용자 지시     |
+| D17 | 순서 = ① 링크 풀기 시험 ② 로컬 소급 + 정답표 대조 → 지시문·코드·검사기·규칙 수정 ③ 화면 ④ GHA | 추가 6 사용자 지시     |
+| D18 | 언론사 본문은 기사당 1회 · 401·403·429 면 그 기사 error 기록 후 건너뜀(우회 금지)             | 외부 수집 차단 규칙    |
+
+#### 상세
+
+- **D14** — 기존 `fx_forecasts` 는 `naver_research_id NOT NULL` 과 유일키 `(naver_research_id, pair, target_year)` 로 묶여 있고 검사기·정답표가 그 구조를 전제한다. 섞으면 1단계를 다시 시험해야 하므로 테이블을 나눈다. 쓰기 잠금은 `20261208000002_fx_forecasts_write_lockdown.sql` 과 같은 정책.
+- **D16** — 해외 표 = 기관 · 연말 · 연평균 · 기사일. 기관명을 누르면 기사 원문. 요약 = 연말 중앙값 · 최저~최고. 출처 줄 = 「뉴스 기사(구글 뉴스 검색) · 하이쿠 추출 · 기관명을 누르면 기사」.
+- **D17 ①** — RSS 의 `link` 는 `news.google.com/rss/articles/…` 우회 주소다. 원문 주소로 못 풀면 근거 대조가 불가능하니 **여기서 멈추고 보고**한다(요약문만으로 숫자를 싣지 않는다).
+- **D18** — 총 요청 수 = RSS 6회 + 후보 기사 수(소급 약 100 · 주간 10~30). 수백 회 미만이라 시작 전 질문 대상이 아니다.
+
+## 예상 비용 (2026-12-09 추정 · Task 5 에서 실측으로 갱신)
+
+하이쿠 5.5 = 입력 $0.10 · 출력 $0.50 /백만 토큰 · 환율 약 1,310원/달러.
+
+| 항목                        | 보통         | 많을 때        |
+| --------------------------- | ------------ | -------------- |
+| 기사 1건                    | 약 3원       | 약 13원        |
+| 주간 정기(후보 10~30건)     | 월 100~400원 | 월 500~1,700원 |
+| 소급 90일(약 100건 · 1회)   | 약 300원     | 약 1,300원     |
+| 로컬 시험(30건 안팎 · 1회)  | 약 100원     | 약 400원       |
+| RSS · 본문 · GHA(공개 레포) | 무료         | 무료           |
+
+## Global Constraints
+
+- 퍼플렉시티 금지(D1·D11) · KB국민은행 제외(D2) · MarkLines·국제금융센터 접근 금지
+- 하이쿠 모델은 `latest_haiku()`(`scripts/lib/anthropic_models.py`) — ID 를 박지 말 것
+- DB 쓰기는 `WriteSession`(캐시 무효화 자동) · 새 테이블 → `scripts/lib/revalidate.py` 매핑에 `'fx_forecasts_ib': ['fx_forecasts']`
+- 연도는 `currentYear()`(TS) · `_today()`(파이썬, 서울 기준) — 박지 말 것
+- 종료 코드는 1단계 관례 그대로(2 DB · 3 구조 변경 · 4 차단 · 5 일부만)
+- 🔴 `cacheTag('exchange_rates_live')` 붙이지 말 것(ISR Write)
+
+## Review Focus
+
+1. 같은 기관이 한 기사에 연말 값을 두 개(기본·대안 시나리오) 주는 경우 — 기본 시나리오 하나만, 못 가리면 버린다 → Task 3 시험
+2. 「내년 말」이 어느 해인지 — 기사일 기준으로 풀고, 12월 기사의 「연말」은 올해다 → Task 3 시험
+3. 원문 주소 풀기 실패 · 유료벽 · 본문이 너무 짧음 — error 가 아니라 `none`/`unreachable` 로 기록하고 다음 실행에 매번 다시 받지 않는다 → Task 4 시험
+4. 국내 기관명이 영문으로 나오는 경우(예: `KB Securities`) — 해외로 오인하지 않는다 → Task 3 표본
+5. 해외 칸이 비었을 때 버튼을 누르면 — 「수집된 전망 없음」, 국내 칸은 영향 없음 → Task 7 시험
+
+---
+
+### Task 1: 링크 풀기·본문 받기 시험 (D17 ①)
+
+**Files:** 스크래치에만(레포에 남기지 않음) · 결과는 이 문서 「조사로 확인한 사실」에 한 줄
+
+- [ ] **Step 1:** 실측 278건 중 해외 IB 기사 10건의 RSS `link` 를 원문 주소로 풀어 본다(리다이렉트 추적 → 안 되면 우회 주소 속 인코딩 해독)
+- [ ] **Step 2:** 풀린 주소에서 본문을 받아 BeautifulSoup 으로 텍스트를 뽑고, 기사 속 숫자(예: 1,230)가 본문에 있는지 본다
+- [ ] **Step 3:** 10건 중 8건 이상 성공 → 진행 · 미만 → 멈추고 사용자에게 보고
+
+### Task 2: 테이블 2개 + 캐시 태그 배선
+
+**Files:**
+
+- Create: `supabase/migrations/20261209000001_fx_forecasts_ib.sql`
+- Modify: `scripts/lib/revalidate.py`(매핑 한 줄) · `lib/database.types.ts`(생성) · `Architecture.md §7`
+
+**Interfaces — Produces:**
+
+- `fx_forecasts_ib`: `id bigserial PK` · `pair text 'USDKRW'` · `broker text NOT NULL` · `target_year int NOT NULL` · `year_end numeric NOT NULL` · `annual_avg numeric` · `evidence text NOT NULL` · `article_url text NOT NULL` · `article_title text NOT NULL` · `outlet text` · `published_at date NOT NULL` · `model text NOT NULL` · `created_at` · `UNIQUE(article_url, pair, broker, target_year)` · RLS 공개 읽기 + 쓰기 잠금(1단계 lockdown 과 같은 정책)
+- `fx_forecast_news_scans`: `article_url text PK` · `title` · `outlet` · `published_at date` · `result text CHECK IN ('found','none','rejected','error','unreachable')` · `note` · `attempts int` · `scanned_at` · RLS 정책 없음
+
+- [ ] **Step 1:** 마이그레이션 적용(Supabase MCP `apply_migration`) → anon 으로 `fx_forecasts_ib` SELECT 0행 · INSERT 거부 확인
+- [ ] **Step 2:** 타입 생성 · 매핑 한 줄 → `verify_revalidate_tags.py` exit 0
+- [ ] **Step 3:** 커밋
+
+### Task 3: 추출 모듈 `scripts/lib/fx_ib_news_extract.py`
+
+**Files:** Create 모듈 + `scripts/tests/test_fx_ib_news_extract.py`
+
+**Interfaces:**
+
+- Consumes: `fx_forecast_extract._norm` · `_locate_evidence` · `_evidence_numbers`(이름 그대로 import)
+- Produces: `is_candidate_title(title: str) -> bool` · `build_prompt(text: str, title: str, published_at: date) -> str` · `parse_response(raw: str) -> list[dict] | None` · `validate_ib(f: dict, published_at: date, source_text: str) -> tuple[bool, str]` · `build_rows(items: list[dict], meta: dict, model: str) -> list[dict]`
+
+- [ ] **Step 1: 시험 먼저** — 표본(실제 기사 문장) 걸려야 할 것: 바클레이즈 「내년 말 1,230원」(→ 기사일 2026-12-07 이면 2027 · 1230) · 골드만 「1280원까지 하락」 / 버려야 할 것: 「11곳 평균 1294원」 · 「국내 증권사·해외 IB 1,280~1,300원에 몰려」 · `KB증권`/`KB Securities` · 근거에 없는 숫자 · 기본·대안 연말 값 둘을 못 가린 응답. 12월 기사의 「연말」 = 올해.
+- [ ] **Step 2:** `pytest scripts/tests/test_fx_ib_news_extract.py` 실패 확인 → 구현 → 통과
+- [ ] **Step 3:** 커밋
+
+### Task 4: 수집기 `scripts/collect_fx_ib_news.py`
+
+**Interfaces — Produces:** CLI `--dry-run` · `--days N`(기본 14, 소급 90) · `--urls <URL...>`(고정 입력) · `--dump <폴더>`(본문 저장) · 마지막 줄 JSON 요약(`candidates`·`read`·`found_rows`·`by_result`)
+
+- [ ] **Step 1:** 시험 — 읽은 URL 은 다시 읽지 않음(error 는 `attempts < 3` 만 재시도) · 401·403·429 → 그 기사 error · 우회 주소 풀기 실패 → `unreachable` · 같은 소식 여러 언론사 → 기관×연도 최신 1줄은 화면이 고른다(DB 엔 다 싣는다)
+- [ ] **Step 2:** 구현(1단계 `collect_fx_forecast.py` 의 `resolve_model` · `ai_fatal` · `write_result` 흐름을 본뜸) → 시험 통과 → 커밋
+
+### Task 5: 로컬 소급 + 정답표 대조 (D17 ②)
+
+**Files:** Create `scripts/lib/fixtures/fx_ib_news_golden.json`(기사 원문을 직접 읽어 20줄 안팎 · 전망 있음/없음 섞어)
+
+- [ ] **Step 1:** `--days 90 --dry-run --dump` → 결과 ↔ 정답표 대조 → 차이마다 층(지시문 · 링크 풀기 · 근거 대조 · 제목 필터)을 가려 고친다 → 차이 0 까지 반복
+- [ ] **Step 2:** 실제 적재(`--days 90`) · 하이쿠 토큰 사용량 합계를 이 문서 「예상 비용」에 실측으로 덧쓴다
+- [ ] **Step 3:** 회차 표(1단계 「로컬 시험 결과」와 같은 꼴)를 이 문서에 남기고 커밋
+
+### Task 6: 검사기 확장 `scripts/verify_fx_forecast.py`
+
+- [ ] **Step 1:** `fx_forecasts_ib` 전 행 재대조(근거에 연말 값 존재 · 대상 연도 ≥ 기사 연도 · 값 상식선 900~2,000 · 국내 기관명 없음) + 정답표 대조 + 걸려야 할/안 될 표본 self_test
+- [ ] **Step 2:** exit 0 확인 · AGENTS.md 「검증 명령」은 기존 줄에 「해외 칸 포함」만 덧붙임 → 커밋
+
+### Task 7: 화면 — 「국내 | 해외」 버튼
+
+**Files:** Modify `lib/fx-forecast/types.ts`(`FxIbForecastRow`) · `lib/fx-forecast/source.ts`(`getUsdKrwIbForecasts(): Promise<FxIbForecastRow[]>` — 같은 `cacheTag('fx_forecasts')` · `cacheLife('days')`) · `lib/fx-forecast/select.ts`(`latestPerBroker`·`isStale`·`cardState` 를 `{ broker; targetYear; publishedAt }` 기준으로 넓혀 재사용 · `summarizeYearEnd`) · `components/fx/FxForecastCard.tsx`(머리에 토글) · `app/etc/fx/page.tsx`(두 조회를 넘김) · 시험 `select.test.ts`·`card.test.ts`
+
+- [ ] **Step 1:** 시험 먼저 — 해외 줄 최신 1줄 · 연말 중앙값 · 해외 0줄이면 「수집된 전망 없음」(국내 칸 무영향) · 기본 = 국내
+- [ ] **Step 2:** 구현 → `npm run check-all` 통과 → 커밋
+
+### Task 8: GHA · 문서 · 배포 확인 (D17 ④)
+
+**Files:** Modify `.github/workflows/collect-fx-forecast.yml`(수집 단계 뒤에 `python collect_fx_ib_news.py` 단계 · 검사기 단계는 마지막 그대로) · `Architecture.md §10`·부록 C · `docs/commands.md` · `docs/gotchas-data-collection.md`(Task 1·5 에서 겪은 함정)
+
+- [ ] **Step 1:** 커밋 → 푸시 → `gh workflow run collect-fx-forecast.yml` → 성공 · 로그 JSON 확인
+- [ ] **Step 2:** 프로덕션 `/etc/fx` 에서 버튼·해외 표를 헤드리스로 확인
