@@ -31,6 +31,12 @@ CANDIDATE_RE = re.compile(r"(환율|외환|FX|달러|원화|전망|Outlook)", re
 # 뒤쪽 쪽에서 전망표를 찾는 표지
 _FORECAST_PAGE_RE = re.compile(r"(연평균|분기\s*평균|전망치|Forecast)", re.IGNORECASE)
 
+# 원/달러 전망 쪽 — 통화쌍 표기와 전망어가 함께 있으면 위 표지보다 먼저 넣는다.
+# 「연평균」 없이 「평균환율」·「(평균)」 으로만 적는 리포트가 있다
+# (iM증권 13879 80쪽 · 신한 14000 연간표 — 2026-12-08 로컬 시험에서 둘 다 놓쳤다)
+_FX_PAIR_RE = re.compile(r"(원\s*/\s*달러|달러\s*[-/]\s*원|USD\s*/\s*KRW|원달러)", re.IGNORECASE)
+_FX_WORD_RE = re.compile(r"(전망|평균|밴드|레인지|범위|Forecast)", re.IGNORECASE)
+
 # 원/달러로 상식적인 값의 범위
 SANE_MIN = 800
 SANE_MAX = 2500
@@ -54,7 +60,8 @@ def front_text(
     front_chars: int = 15000,
     extra_chars: int = 15000,
 ) -> str:
-    """앞쪽 몇 쪽 + 뒤쪽에서 전망 표지가 있는 쪽. 한도를 나눠 앞쪽이 뒤쪽 전망표를 밀어내지 않게 한다."""
+    """앞쪽 몇 쪽 + 뒤쪽 전망 쪽(원/달러 전망 쪽 우선 → 일반 전망 표지 쪽, 쪽 순서로 붙인다).
+    한도를 나눠 앞쪽이 뒤쪽 전망표를 밀어내지 않게 한다."""
     if not pdf_bytes:
         return ""
     try:
@@ -63,17 +70,18 @@ def front_text(
     except Exception:
         return ""
     front = "\n".join(pages[:front_pages])[:front_chars]
-    extra_parts: list[str] = []
+    rest = list(enumerate(pages[front_pages:], start=front_pages + 1))
+    fx = [i for i, t in rest if _FX_PAIR_RE.search(t) and _FX_WORD_RE.search(t)]
+    generic = [i for i, t in rest if i not in fx and _FORECAST_PAGE_RE.search(t)]
+    chosen: list[int] = []
     used = 0
-    for i, t in enumerate(pages[front_pages:], start=front_pages + 1):
-        if not _FORECAST_PAGE_RE.search(t):
+    for i in fx + generic:  # 한도를 넘는 쪽은 건너뛰고 다음 쪽을 본다(큰 쪽 하나가 뒤를 막지 않게)
+        size = len(pages[i - 1]) + 8
+        if used + size > extra_chars:
             continue
-        chunk = f"\n[p{i}]\n{t}"
-        if used + len(chunk) > extra_chars:
-            break
-        extra_parts.append(chunk)
-        used += len(chunk)
-    return front + "".join(extra_parts)
+        chosen.append(i)
+        used += size
+    return front + "".join(f"\n[p{i}]\n{pages[i - 1]}" for i in sorted(chosen))
 
 
 def build_prompt(text: str, title: str, published_at: date) -> str:
@@ -85,10 +93,11 @@ PDF 추출 과정에서 띄어쓰기가 사라졌을 수 있다.
 규칙:
 - 원/달러만. 엔·유로·위안·달러인덱스 등 다른 통화는 무시한다.
 - 리포트에 **숫자로 적힌 것만** 옮긴다. 추정·계산·반올림 금지. 없으면 null.
-- annual_avg = 그 연도의 연평균 전망치.
-- range_low/range_high = 리포트가 **연간 범위(레인지·밴드·상단/하단)를 직접 밝힌 경우만**. 그때 range_kind = "stated". 아니면 셋 다 null.
+- annual_avg = 그 연도의 연평균 전망치(「평균환율」·표의 「(평균)」 연간 열도 연평균이다). 연말·기말 값은 연평균이 아니다.
+- range_low/range_high = 리포트가 **그 연도 전체의 범위(연간 레인지·밴드·상단/하단)를 직접 밝힌 경우만**. 그때 range_kind = "stated". 아니면 셋 다 null.
+  - 연간 범위가 아닌 것: 「연말까지·남은 기간·향후 몇 주」의 등락 범위, 한 분기·반기의 범위, 시나리오별 연말값, 장기 균형 범위.
 - q1~q4 = **분기 평균** 전망치일 때만. 분기말(기말) 값이면 비운다.
-- 연도별로 항목을 하나씩 만든다(예: 올해 남은 기간 전망과 내년 전망이 함께 있으면 2개).
+- 연도별로 항목을 하나씩 만든다(예: 올해 연평균 전망과 내년 연평균 전망이 함께 있으면 2개).
 - 단기(주간·월간) 전망만 있고 연간·분기 전망이 없으면 항목을 만들지 않는다.
 - evidence = 숫자가 적힌 원문 문장을 **글자 그대로** 복사한다(띄어쓰기 없는 모양 그대로). 문장이 여러 개면 " | " 로 이어 붙인다. 요약·의역 금지.
 - 원/달러 연간 전망이 없으면 {{"forecasts": []}}.

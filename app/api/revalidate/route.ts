@@ -28,6 +28,7 @@ const ALL_TAGS = [
   'research_reports',
   'exchange_rates_live',
   'exchange_rates',
+  'fx_forecasts',
   'market_series_daily',
   'market_series_live',
   'market_series',

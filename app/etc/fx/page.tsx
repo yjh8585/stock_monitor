@@ -1,4 +1,7 @@
 import SeriesChart from '@/components/charts/SeriesChart';
+import FxForecastCard from '@/components/fx/FxForecastCard';
+import { currentYear, todaySeoul } from '@/lib/currentYear';
+import { getUsdKrwForecasts } from '@/lib/fx-forecast/source';
 import {
   appendLivePoint,
   getExchangeRateSeries,
@@ -18,20 +21,33 @@ const SERIES_COLOR: Record<string, string> = {
 };
 
 export default async function FxPage() {
-  const [usd, eur, cny, dxy, eurusd, metas, usdLive, eurLive, cnyLive, dxyLive, eurusdLive] =
-    await Promise.all([
-      getExchangeRateSeries('USD'),
-      getExchangeRateSeries('EUR'),
-      getExchangeRateSeries('CNY'),
-      getMarketSeries('DXY'),
-      getMarketSeries('EURUSD'),
-      getSeriesMetaByCategory('fx_extra'),
-      getLiveExchangeRate('USD'),
-      getLiveExchangeRate('EUR'),
-      getLiveExchangeRate('CNY'),
-      getMarketSeriesLive('DXY'),
-      getMarketSeriesLive('EURUSD'),
-    ]);
+  const [
+    usd,
+    eur,
+    cny,
+    dxy,
+    eurusd,
+    metas,
+    usdLive,
+    eurLive,
+    cnyLive,
+    dxyLive,
+    eurusdLive,
+    usdForecasts,
+  ] = await Promise.all([
+    getExchangeRateSeries('USD'),
+    getExchangeRateSeries('EUR'),
+    getExchangeRateSeries('CNY'),
+    getMarketSeries('DXY'),
+    getMarketSeries('EURUSD'),
+    getSeriesMetaByCategory('fx_extra'),
+    getLiveExchangeRate('USD'),
+    getLiveExchangeRate('EUR'),
+    getLiveExchangeRate('CNY'),
+    getMarketSeriesLive('DXY'),
+    getMarketSeriesLive('EURUSD'),
+    getUsdKrwForecasts(),
+  ]);
 
   // 차트 끝점만 라이브 가격으로 갱신 (과거 종가는 그대로)
   const usdData = appendLivePoint(usd, usdLive);
@@ -62,6 +78,7 @@ export default async function FxPage() {
             data={usdData}
             color={SERIES_COLOR.USDKRW}
           />
+          <FxForecastCard rows={usdForecasts} current={currentYear()} today={todaySeoul()} />
           <SeriesChart
             title="EUR/KRW"
             unit="KRW"

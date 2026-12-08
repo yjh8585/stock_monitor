@@ -19,6 +19,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 from lib.fx_forecast_extract import (  # noqa: E402
     build_rows,
     fill_range,
+    front_text,
     is_candidate_title,
     parse_response,
     validate_forecast,
@@ -200,6 +201,34 @@ class TestBuildRows(unittest.TestCase):
         self.assertTrue(all(r["pair"] == "USDKRW" for r in rows))
         self.assertEqual(rows[0]["published_at"], "2026-11-25")
         self.assertEqual(rows[0]["naver_research_id"], 14062)
+
+
+def _pdf(pages: list[str]) -> bytes:
+    import fitz
+
+    doc = fitz.open()
+    for text in pages:
+        page = doc.new_page()
+        y = 40
+        for line in text.split("\n"):
+            page.insert_text((40, y), line, fontname="korea", fontsize=8)
+            y += 10
+    return doc.tobytes()
+
+
+class FrontTextTest(unittest.TestCase):
+    # iM증권 13879(2026-10-06) 80쪽 실물 — 「연평균」 없이 「평균환율」 로만 적혔다
+    FX_PAGE = "27년달러-원환율밴드는1,200원~1,450원, 평균환율은1,280원전망"
+
+    def test_fx_page_beyond_front_without_yeonpyeonggyun(self):
+        pages = ["앞쪽" * 20] * 10 + [self.FX_PAGE]
+        self.assertIn("1,280", front_text(_pdf(pages)))
+
+    def test_fx_page_wins_over_generic_forecast_pages(self):
+        # 다른 지표의 「연평균」 쪽이 뒤쪽 한도를 먼저 채워도 원/달러 쪽이 밀려나지 않는다
+        filler = "\n".join(["수출증가율연평균3.1% 전망치"] * 70)
+        pages = ["앞쪽"] * 8 + [filler] * 12 + [self.FX_PAGE]
+        self.assertIn("1,280", front_text(_pdf(pages), extra_chars=4000))
 
 
 if __name__ == "__main__":

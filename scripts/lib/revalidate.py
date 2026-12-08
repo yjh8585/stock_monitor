@@ -67,6 +67,7 @@ COLUMN_TO_TAGS = {
     # 이 절감 사유가 적용되지 않는다 — /humanoid 가 환율 수집 후에도 낡은 채로 남던 구멍(Task 12).
     'exchange_rates_live': ['exchange_rates_live', 'humanoid_stocks_view'],
     'exchange_rates': ['exchange_rates'],
+    'fx_forecasts': ['fx_forecasts'],
     # 매크로·시계열
     'market_series': ['market_series'],
     'market_series_daily': ['market_series_daily'],
