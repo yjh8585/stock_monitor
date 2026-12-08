@@ -38,6 +38,7 @@ scripts/venv/Scripts/python.exe scripts/verify_translationese.py # 보고서 번
 scripts/venv/Scripts/python.exe scripts/verify_report_krw.py --run <원고.md> # 외화 금액 원화 환산 병기(게시 전). --post <id> · --all-posts(참고용 전수)
 scripts/venv/Scripts/python.exe scripts/verify_research_company_link.py # 휴머노이드 회사 추가 후 리포트 연결 끊김. --fix 로 채운다
 scripts/venv/Scripts/python.exe scripts/verify_summary_source.py # 회사 설명이 fnguide 기업개요 원문인가(LLM 덮어쓰기). --list 로 전체
+scripts/venv/Scripts/python.exe scripts/verify_fx_forecast.py    # 환율 전망 카드(fx_forecasts) 숫자가 근거 문장과 맞는가 — exit 0 이 정상. --golden 은 정답표 대조
 scripts/venv/Scripts/python.exe -m pytest scripts/lib -q         # 순수 함수 회귀
 python -X utf8 scripts/verify-hookify-rules.py                   # .claude/ 훅 규칙 (venv 아닌 시스템 python)
 ```

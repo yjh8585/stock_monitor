@@ -1,0 +1,3 @@
+{
+  "_설명": "researchId → 대상 연도 → 정답값. PDF 원문을 사람이 직접 읽어 적는다(하이쿠 결과를 베끼지 말 것). verify_fx_forecast.py --golden 이 이 표에 적힌 researchId 만 DB 와 맞댄다."
+}
