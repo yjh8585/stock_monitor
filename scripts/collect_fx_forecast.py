@@ -57,6 +57,7 @@ from lib.fx_forecast_extract import (  # noqa: E402
     PAIR,
     build_prompt,
     build_rows,
+    drop_past_quarters,
     fill_range,
     front_text,
     is_candidate_title,
@@ -221,7 +222,7 @@ def extract(ai: Anthropic, nid: int, list_row: dict | None, dump: Path | None) -
     for f in forecasts:
         ok, why = validate_forecast(f, meta["published_at"], text)
         if ok:
-            passed.append(fill_range(f))
+            passed.append(fill_range(drop_past_quarters(f, meta["published_at"])))
         else:
             reasons.append(f"{f.get('target_year')}: {why}")
     rows = build_rows(passed, meta)

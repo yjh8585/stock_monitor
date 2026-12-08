@@ -28,7 +28,7 @@ from lib.bootstrap import init_script
 init_script(__file__)
 
 from lib.db import get_client  # noqa: E402
-from lib.fx_forecast_extract import validate_forecast  # noqa: E402
+from lib.fx_forecast_extract import past_quarter_keys, validate_forecast  # noqa: E402
 
 GOLDEN = Path(__file__).parent / "lib" / "fixtures" / "fx_forecast_golden.json"
 FIELDS = ("annual_avg", "range_low", "range_high", "range_kind", "q1", "q2", "q3", "q4")
@@ -86,9 +86,13 @@ def check_rows(rows: list[dict]) -> list[str]:
         f = dict(r)
         if r.get("range_kind") == "quarterly":
             f["range_low"] = f["range_high"] = None
-        passed, why = validate_forecast(f, date.fromisoformat(r["published_at"]), r["evidence"])
+        pub = date.fromisoformat(r["published_at"])
+        passed, why = validate_forecast(f, pub, r["evidence"])
         if not passed:
             bad.append(f"id={r['id']} {r['broker']} {r['target_year']} (#{r['naver_research_id']}): {why}")
+        past = [k for k in past_quarter_keys(r["target_year"], pub) if r.get(k) is not None]
+        if past:  # 발표일 전에 끝난 분기 = 실적이라 전망 칸·분기 범위에 들어오면 안 된다
+            bad.append(f"id={r['id']} {r['broker']} {r['target_year']} (#{r['naver_research_id']}): 지난 분기 값 {past}")
     return bad
 
 

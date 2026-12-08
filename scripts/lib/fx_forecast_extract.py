@@ -201,6 +201,29 @@ def validate_forecast(f: dict, published_at: date, source_text: str) -> tuple[bo
     return True, ""
 
 
+_QUARTER_END = {"q1": (3, 31), "q2": (6, 30), "q3": (9, 30), "q4": (12, 31)}
+
+
+def past_quarter_keys(target_year: int, published_at: date) -> list[str]:
+    """발표일 전에 이미 끝난 분기 — 그 칸의 값은 전망이 아니라 실적·추정치다."""
+    return [
+        k for k, (m, d) in _QUARTER_END.items() if date(target_year, m, d) < published_at
+    ]
+
+
+def drop_past_quarters(f: dict, published_at: date) -> dict:
+    """올해 분기표의 지난 분기(실적)를 비운다 — 안 비우면 fill_range 가 실적까지 「전망 범위」로 묶는다
+    (2026-12-08 신한 14000 의 2026 1Q 1,467.5·2Q 1,495.0). 연평균은 손대지 않는다."""
+    try:
+        year = int(f.get("target_year"))
+    except (TypeError, ValueError):
+        return f
+    out = dict(f)
+    for k in past_quarter_keys(year, published_at):
+        out[k] = None
+    return out
+
+
 def fill_range(f: dict) -> dict:
     """명시 범위가 없고 분기 평균이 2개 이상이면 그 최저~최고로 채운다(range_kind='quarterly' → 화면 별표)."""
     out = dict(f)

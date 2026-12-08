@@ -19,6 +19,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 from lib.fx_forecast_extract import (  # noqa: E402
     build_prompt,
     build_rows,
+    drop_past_quarters,
     fill_range,
     front_text,
     is_candidate_title,
@@ -345,6 +346,28 @@ class TestBuildRows(unittest.TestCase):
         self.assertTrue(all(r["pair"] == "USDKRW" for r in rows))
         self.assertEqual(rows[0]["published_at"], "2026-11-25")
         self.assertEqual(rows[0]["naver_research_id"], 14062)
+
+
+class DropPastQuartersTest(unittest.TestCase):
+    # 신한 14000(2026-11-09) 분기표 — 2026 1Q~3Q 는 발표일 전에 끝난 실적이다
+    def test_current_year_past_quarters_are_dropped(self):
+        f = _f(target_year=2026, annual_avg=1422.7, q1=1467.5, q2=1495.0, q3=1418.3, q4=1310.0)
+        out = drop_past_quarters(f, date(2026, 11, 9))
+        self.assertEqual([out[k] for k in ("q1", "q2", "q3", "q4")], [None, None, None, 1310.0])
+        self.assertEqual(out["annual_avg"], 1422.7)
+
+    def test_quarter_ending_on_publication_day_is_kept(self):
+        out = drop_past_quarters(_f(target_year=2026, q3=1418.3, q4=1310), date(2026, 9, 30))
+        self.assertEqual(out["q3"], 1418.3)
+
+    def test_next_year_untouched(self):
+        f = _f(target_year=2027, q1=1300, q2=1310, q3=1340, q4=1370)
+        self.assertEqual(drop_past_quarters(f, date(2026, 11, 9)), f)
+
+    def test_filled_range_then_uses_only_remaining_quarters(self):
+        f = _f(target_year=2026, q1=1467.5, q2=1495.0, q3=1418.3, q4=1310.0)
+        out = fill_range(drop_past_quarters(f, date(2026, 11, 9)))
+        self.assertEqual((out["range_low"], out["range_high"], out["range_kind"]), (None, None, None))
 
 
 def _pdf(pages: list[str]) -> bytes:
