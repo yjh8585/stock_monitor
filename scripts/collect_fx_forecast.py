@@ -28,6 +28,7 @@
 
 종료 코드:
   0 정상(신규 0건 포함) · 2 DB 쓰기 실패 · 3 목록 구조 변경 · 4 네이버 차단 신호(401·403·429)
+  5 일부만 처리(읽은 리포트 전부 실패 · 목록을 끝까지 못 읽음 · 하이쿠 키·권한·크레딧 오류)
 
 사용:
   PYTHONIOENCODING=utf-8 scripts/venv/Scripts/python.exe scripts/collect_fx_forecast.py --dry-run --dump <폴더>
@@ -49,6 +50,7 @@ from lib.bootstrap import init_script
 
 init_script(__file__)
 
+import anthropic  # noqa: E402
 from anthropic import Anthropic  # noqa: E402
 
 from lib.anthropic_models import latest_haiku  # noqa: E402
@@ -57,8 +59,8 @@ from lib.fx_forecast_extract import (  # noqa: E402
     PAIR,
     build_prompt,
     build_rows,
-    drop_past_quarters,
-    fill_range,
+    drop_duplicate_years,
+    finalize_forecast,
     front_text,
     is_candidate_title,
     parse_response,
@@ -89,6 +91,17 @@ EXIT_OK = 0
 EXIT_WRITE_FAILED = 2
 EXIT_STRUCTURE_CHANGED = 3
 EXIT_BLOCKED = 4
+# 일부만 했다 — 읽은 리포트가 전부 실패 · 목록을 MAX_PAGES 까지 다 못 읽음 · 하이쿠 키·권한·크레딧 오류.
+# 0 으로 끝내면 GHA 가 초록이라 아무도 모른다(2026-12-08 최종 검토 — 오퍼스 7 · Codex 8·9).
+EXIT_INCOMPLETE = 5
+
+
+def ai_fatal(e: Exception) -> bool:
+    """리포트 탓이 아니라 하이쿠 계정 탓인 오류 — 시도 횟수를 깎지 않고 실행을 멈춘다.
+    리포트마다 error 로 남기면 3주 뒤 MAX_ATTEMPTS 에 닿아, 키를 고쳐도 그 리포트들은 다시 안 읽힌다."""
+    if isinstance(e, (anthropic.AuthenticationError, anthropic.PermissionDeniedError)):
+        return True
+    return isinstance(e, anthropic.BadRequestError) and "credit" in str(e).lower()
 
 
 class Blocked(Exception):
@@ -105,7 +118,12 @@ def _get(url: str, label: str, as_json: bool = True):
         if r.status_code in BLOCK_CODES:
             raise Blocked(f"HTTP {r.status_code} — {label}")
         r.raise_for_status()
-        return r.json() if as_json else r.content
+        if not as_json:
+            return r.content
+        try:
+            return r.json()
+        except ValueError as e:  # 200 인데 HTML(점검 안내 등) — 구조 변경으로 본다(Codex 9)
+            raise StructureChanged(f"{label} 응답이 JSON 아님: {e}") from e
 
     time.sleep(REQUEST_DELAY)
     return with_retry(_once, _label=label)
@@ -221,10 +239,16 @@ def extract(ai: Anthropic, nid: int, list_row: dict | None, dump: Path | None) -
     passed, reasons = [], []
     for f in forecasts:
         ok, why = validate_forecast(f, meta["published_at"], text)
-        if ok:
-            passed.append(fill_range(drop_past_quarters(f, meta["published_at"])))
-        else:
+        if not ok:
             reasons.append(f"{f.get('target_year')}: {why}")
+            continue
+        final = finalize_forecast(f, meta["published_at"])
+        if final is None:
+            reasons.append(f"{f.get('target_year')}: 지난 분기를 비우니 카드에 쓸 수가 없음")
+            continue
+        passed.append(final)
+    passed, dup_reasons = drop_duplicate_years(passed)
+    reasons += dup_reasons
     rows = build_rows(passed, meta)
     if rows:
         status = "found"
@@ -237,18 +261,20 @@ def extract(ai: Anthropic, nid: int, list_row: dict | None, dump: Path | None) -
 
 
 def write_result(w: WriteSession, res: dict, prev: dict | None) -> None:
-    """fx_forecasts 먼저(낡은 연도 삭제 → upsert), 그다음 scans."""
+    """fx_forecasts 먼저(upsert → 낡은 연도 삭제), 그다음 scans.
+    적재를 먼저 한다 — 삭제 뒤 적재가 실패하면 그 리포트의 전망이 통째로 사라진다(Codex 7).
+    삭제가 실패하면 낡은 연도 줄이 남을 뿐이고 scans 가 안 남아 다음 실행이 다시 읽는다."""
     nid = res["meta"]["naver_research_id"]
     if res["status"] != "error":
+        if res["rows"]:
+            w.table("fx_forecasts").upsert(
+                res["rows"], on_conflict="naver_research_id,pair,target_year"
+            ).execute()
         keep_years = [r["target_year"] for r in res["rows"]]
         q = w.table("fx_forecasts").delete().eq("naver_research_id", nid).eq("pair", PAIR)
         if keep_years:
             q = q.not_.in_("target_year", keep_years)
         q.execute()
-        if res["rows"]:
-            w.table("fx_forecasts").upsert(
-                res["rows"], on_conflict="naver_research_id,pair,target_year"
-            ).execute()
     pub = res["meta"].get("published_at")
     w.table("fx_forecast_scans").upsert(
         {
@@ -334,6 +360,10 @@ def main() -> int:
                 print(json.dumps({**summary, "blocked": str(e)}, ensure_ascii=False))
                 return EXIT_BLOCKED
             except Exception as e:  # 네트워크·PDF·API 실패 → error 로 남겨 다음에 다시
+                if ai_fatal(e):
+                    logger.error(f"하이쿠 계정 오류 — 기록 없이 중단(키·크레딧 확인): {e}")
+                    print(json.dumps({**summary, "ai_error": str(e)[:300]}, ensure_ascii=False))
+                    return EXIT_INCOMPLETE
                 logger.warning(f"{nid} 실패: {e}")
                 lr = list_row or {}
                 res = {
@@ -362,7 +392,12 @@ def main() -> int:
                 write_failed = True
 
     print(json.dumps(summary, ensure_ascii=False))
-    return EXIT_WRITE_FAILED if write_failed else EXIT_OK
+    if write_failed:
+        return EXIT_WRITE_FAILED
+    if summary["truncated"] or (summary["read"] and summary["errors"] == summary["read"]):
+        logger.error("일부만 처리 — 목록을 끝까지 못 읽었거나 읽은 리포트가 전부 실패")
+        return EXIT_INCOMPLETE
+    return EXIT_OK
 
 
 if __name__ == "__main__":

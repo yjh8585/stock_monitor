@@ -38,26 +38,47 @@ _SRC = (
     "2027년달러-원은연평균1,358원전망. 분기평균기준1분기1,330원에서3분기1,375원까지"
     "상승한뒤4분기1,365원으로소폭하락전망"
 )
-MUST_PASS = [{"target_year": 2027, "annual_avg": 1358, "q1": 1330, "q3": 1375, "q4": 1365, "evidence": _SRC}]
+MUST_PASS = [
+    {"target_year": 2027, "annual_avg": 1358, "q1": 1330, "q3": 1375, "q4": 1365, "evidence": _SRC},
+    # 근거 문장에 「달러」 가 없는 실물(14062 2026) — 원문이 없는 검사기에선 앞쪽 표지를 못 본다
+    {"target_year": 2026, "annual_avg": 1432, "evidence": "연평균은2026년전망치1,432원보다낮겠으나"},
+]
 MUST_FAIL = [
     {"target_year": 2027, "annual_avg": 1385, "evidence": _SRC},  # 근거에 없는 수
     {"target_year": 2027, "annual_avg": 1358.9, "evidence": _SRC},  # 정수부만 같은 수
     {"target_year": 2025, "annual_avg": 1358, "evidence": _SRC},  # 대상 연도 범위 밖
+    {"target_year": 2027, "annual_avg": 1620, "evidence": "유로-원은2027년1,620원전망"},  # 다른 통화
 ]
 _SELF_PUB = date(2026, 11, 25)
+# 행 단위 표본 — 분기로 채운 범위(quarterly)가 분기값 최저~최고와 다르면 걸려야 한다(Codex 11)
+_ROW = {
+    "id": 0, "broker": "표본", "naver_research_id": 0, "published_at": "2026-11-25", "target_year": 2027,
+    "annual_avg": 1358, "q1": 1330, "q2": None, "q3": 1375, "q4": 1365, "evidence": _SRC,
+    "range_low": 1330, "range_high": 1375, "range_kind": "quarterly",
+}
+ROW_MUST_PASS = [_ROW]
+ROW_MUST_FAIL = [{**_ROW, "range_low": 1200, "range_high": 1600}]
 
 
 def self_test() -> bool:
     ok = True
     for f in MUST_PASS:
-        passed, why = validate_forecast(f, _SELF_PUB, f["evidence"])
+        passed, why = validate_forecast(f, _SELF_PUB, f["evidence"], source_is_evidence=True)
         if not passed:
             print(f"자기 검사 실패 — 통과해야 할 표본이 걸림: {why}")
             ok = False
     for f in MUST_FAIL:
-        passed, _ = validate_forecast(f, _SELF_PUB, f["evidence"])
+        passed, _ = validate_forecast(f, _SELF_PUB, f["evidence"], source_is_evidence=True)
         if passed:
             print(f"자기 검사 실패 — 걸려야 할 표본이 통과: {f}")
+            ok = False
+    for r in ROW_MUST_PASS:
+        if check_rows([r]):
+            print(f"자기 검사 실패 — 통과해야 할 행이 걸림: {check_rows([r])}")
+            ok = False
+    for r in ROW_MUST_FAIL:
+        if not check_rows([r]):
+            print(f"자기 검사 실패 — 걸려야 할 행이 통과: {r}")
             ok = False
     return ok
 
@@ -87,9 +108,15 @@ def check_rows(rows: list[dict]) -> list[str]:
         if r.get("range_kind") == "quarterly":
             f["range_low"] = f["range_high"] = None
         pub = date.fromisoformat(r["published_at"])
-        passed, why = validate_forecast(f, pub, r["evidence"])
+        passed, why = validate_forecast(f, pub, r["evidence"], source_is_evidence=True)
         if not passed:
             bad.append(f"id={r['id']} {r['broker']} {r['target_year']} (#{r['naver_research_id']}): {why}")
+        if r.get("range_kind") == "quarterly":  # 분기로 채운 범위는 남은 분기값의 최저~최고여야 한다
+            qs = [float(r[k]) for k in ("q1", "q2", "q3", "q4") if r.get(k) is not None]
+            lo, hi = r.get("range_low"), r.get("range_high")
+            if len(qs) < 2 or lo is None or hi is None or (float(lo), float(hi)) != (min(qs), max(qs)):
+                bad.append(f"id={r['id']} {r['broker']} {r['target_year']} (#{r['naver_research_id']}): "
+                           f"분기 범위 {lo}~{hi} ≠ 분기값 최저~최고")
         past = [k for k in past_quarter_keys(r["target_year"], pub) if r.get(k) is not None]
         if past:  # 발표일 전에 끝난 분기 = 실적이라 전망 칸·분기 범위에 들어오면 안 된다
             bad.append(f"id={r['id']} {r['broker']} {r['target_year']} (#{r['naver_research_id']}): 지난 분기 값 {past}")

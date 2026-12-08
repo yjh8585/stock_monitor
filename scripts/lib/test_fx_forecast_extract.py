@@ -19,8 +19,10 @@ sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 from lib.fx_forecast_extract import (  # noqa: E402
     build_prompt,
     build_rows,
+    drop_duplicate_years,
     drop_past_quarters,
     fill_range,
+    finalize_forecast,
     front_text,
     is_candidate_title,
     parse_response,
@@ -102,7 +104,7 @@ class TestValidate(unittest.TestCase):
         self.assertTrue(ok, why)
 
     def test_stated_range_order(self):
-        src = "연평균1,358원, 연간레인지1,400~1,450원"
+        src = "원/달러연평균1,358원, 연간레인지1,400~1,450원"
         ok, why = validate_forecast(
             _f(
                 annual_avg=1358,
@@ -118,7 +120,7 @@ class TestValidate(unittest.TestCase):
         self.assertIn("range", why)
 
     def test_stated_range_ok(self):
-        src = "연평균1,320원, 적정레인지1,210~1,410원"
+        src = "원/달러연평균1,320원, 적정레인지1,210~1,410원"
         ok, why = validate_forecast(
             _f(
                 annual_avg=1320,
@@ -396,6 +398,115 @@ class FrontTextTest(unittest.TestCase):
         filler = "\n".join(["수출증가율연평균3.1% 전망치"] * 70)
         pages = ["앞쪽"] * 8 + [filler] * 12 + [self.FX_PAGE]
         self.assertIn("1,280", front_text(_pdf(pages), extra_chars=4000))
+
+
+class ReviewFindingsTest(unittest.TestCase):
+    """2026-12-08 최종 검토(오퍼스 검토자 · Codex)가 재현한 통과 구멍 — 전부 걸려야 한다."""
+
+    def test_short_piece_alone_fails(self):
+        # 「1,432」 같은 숫자 조각은 원문 어디에든 있으면 통과했다(오퍼스 3)
+        src = "원/달러 2026년연평균1,432원"
+        ok, why = validate_forecast(_f(annual_avg=1432, evidence="2027년 | 1,432"), PUB, src)
+        self.assertFalse(ok, why)
+
+    def test_short_piece_far_from_anchor_fails(self):
+        src = "원/달러(분기말,연평균,원)" + "가" * 500 + "1,432"
+        ok, why = validate_forecast(
+            _f(target_year=2026, annual_avg=1432, evidence="원/달러(분기말, 연평균, 원) | 1,432"), PUB, src
+        )
+        self.assertFalse(ok, why)
+
+    def test_table_row_cells_after_anchor_pass(self):
+        # 유안타 13981 2026 — 하이쿠가 표 칸을 「|」로 가른다
+        src = "원/달러(분기말,연평균,원)\n1,325\n1,430\n1,335\n1,330"
+        ev = "원/달러(분기말, 연평균, 원) | 1,325 | 1,430 | 1,335 | 1,330"
+        ok, why = validate_forecast(_f(target_year=2026, annual_avg=1430, evidence=ev), PUB, src)
+        self.assertTrue(ok, why)
+
+    def test_other_currency_fails(self):
+        src = "원/달러는안정. 유로-원은2027년1,620원전망"
+        ok, why = validate_forecast(_f(annual_avg=1620, evidence="유로-원은2027년1,620원전망"), PUB, src)
+        self.assertFalse(ok, why)
+
+    def test_no_dollar_anywhere_near_fails(self):
+        src = "2027년연평균1,358원전망"
+        ok, why = validate_forecast(_f(annual_avg=1358, evidence=src), PUB, src)
+        self.assertFalse(ok, why)
+
+    def test_dollar_context_before_evidence_passes(self):
+        # 하나 14062 2026 — 근거 문장엔 「달러」 가 없고 앞 문단에 있다
+        src = "2027년달러-원은연평균1,358원전망. 연평균은2026년전망치1,432원보다낮겠으나"
+        ev = "연평균은2026년전망치1,432원보다낮겠으나"
+        ok, why = validate_forecast(_f(target_year=2026, annual_avg=1432, evidence=ev), PUB, src)
+        self.assertTrue(ok, why)
+
+    def test_other_year_in_evidence_fails(self):
+        # Codex 1 — 2027 근거의 3분기 값을 2028 연평균으로
+        ok, why = validate_forecast(_f(target_year=2028, annual_avg=1375), PUB, SRC)
+        self.assertFalse(ok, why)
+
+    def test_two_digit_year_passes(self):
+        src = "원/달러 당사전망은’27년연평균1,320원으로’26년대비+7.7% 강세"
+        ev = "당사전망은’27년연평균1,320원으로’26년대비+7.7% 강세"
+        ok, why = validate_forecast(_f(annual_avg=1320, evidence=ev), PUB, src)
+        self.assertTrue(ok, why)
+
+    def test_value_equal_to_year_fails(self):
+        ok, why = validate_forecast(_f(annual_avg=2027), PUB, SRC)
+        self.assertFalse(ok, why)
+
+    def test_truncated_decimal_in_source_fails(self):
+        # Codex 2 — 원문 1,358.9 를 근거에서 1,358 로 잘라 제출
+        src = "원/달러연평균1,358.9원"
+        ok, why = validate_forecast(_f(annual_avg=1358, evidence="원/달러연평균1,358"), PUB, src)
+        self.assertFalse(ok, why)
+
+    def test_short_term_stated_range_fails(self):
+        src = "원/달러주간범위1,250~1,400원"
+        ok, why = validate_forecast(
+            _f(range_low=1250, range_high=1400, range_kind="stated", evidence=src), PUB, src
+        )
+        self.assertFalse(ok, why)
+
+
+class FinalizeTest(unittest.TestCase):
+    def test_nothing_left_after_dropping_past_quarters(self):
+        # 오퍼스 5 · Codex 5 — 2026 2·3분기만 있던 항목은 지운 뒤 카드에 쓸 수가 없다
+        f = _f(target_year=2026, q2=1400, q3=1420)
+        self.assertIsNone(finalize_forecast(f, PUB))
+
+    def test_normal_forecast_gets_range(self):
+        out = finalize_forecast(_f(annual_avg=1358, q1=1330, q3=1375), PUB)
+        self.assertEqual((out["range_low"], out["range_high"], out["range_kind"]), (1330, 1375, "quarterly"))
+
+
+class DuplicateYearsTest(unittest.TestCase):
+    def test_same_year_twice_drops_both(self):
+        kept, reasons = drop_duplicate_years(
+            [_f(annual_avg=1358), _f(annual_avg=1330), _f(target_year=2026, annual_avg=1432)]
+        )
+        self.assertEqual([f["target_year"] for f in kept], [2026])
+        self.assertTrue(any("중복" in r for r in reasons))
+
+
+class ParseAndPdfTest(unittest.TestCase):
+    def test_non_dict_element_is_broken(self):
+        # Codex 3 — [null, 42] 가 [] 로 바뀌어 「전망 없음」 이 되고 재처리 때 기존 행을 지웠다
+        self.assertIsNone(parse_response('{"forecasts": [null, 42]}'))
+        self.assertIsNone(parse_response('{"forecasts": [{"target_year": 2027}, null]}'))
+
+    def test_unreadable_pdf_raises(self):
+        # Codex 4 — 판독 실패가 빈 글로 바뀌면 「전망 없음」 으로 영영 건너뛴다
+        with self.assertRaises(Exception):
+            front_text(b"<html>not a pdf</html>")
+
+
+class PromptReviewTest(unittest.TestCase):
+    def test_own_forecast_only_and_example_year_follows_publication(self):
+        p = build_prompt("본문", "제목", date(2028, 1, 10))
+        self.assertIn("다른 기관", p)
+        self.assertIn('"target_year": 2029', p)
+        self.assertNotIn('"target_year": 2027', p)
 
 
 if __name__ == "__main__":

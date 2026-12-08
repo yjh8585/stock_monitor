@@ -37,6 +37,54 @@ describe('latestPerBroker', () => {
     );
     expect(out).toHaveLength(1);
     expect(out[0].researchId).toBe(13999);
+    // 입력 순서를 뒤집어도 같은 결과(「마지막 입력」 구현이 통과하지 못하게)
+    const rev = latestPerBroker(
+      [
+        row({ broker: '신한투자증권', researchId: 13999, annualAvg: 1310 }),
+        row({ broker: '신한투자증권', researchId: 13948, annualAvg: 1300 }),
+      ],
+      2027
+    );
+    expect(rev[0].researchId).toBe(13999);
+  });
+
+  it('같은 날 여러 편이면 연평균·명시 범위가 있는 편을 번호보다 먼저 고른다(신한 2026-11-09 4편)', () => {
+    const shinhan = (p: Partial<FxForecastRow>) =>
+      row({ broker: '신한투자증권', publishedAt: '2026-11-09', ...p });
+    const out = latestPerBroker(
+      [
+        shinhan({
+          researchId: 13999,
+          annualAvg: 1330,
+          rangeLow: 1300,
+          rangeHigh: 1420,
+          rangeKind: 'stated',
+        }),
+        shinhan({
+          researchId: 14000,
+          annualAvg: 1330,
+          rangeLow: 1300,
+          rangeHigh: 1370,
+          rangeKind: 'quarterly',
+        }),
+        shinhan({
+          researchId: 14001,
+          annualAvg: null,
+          rangeLow: 1300,
+          rangeHigh: 1380,
+          rangeKind: 'stated',
+        }),
+        shinhan({
+          researchId: 14003,
+          annualAvg: 1330,
+          rangeLow: 1300,
+          rangeHigh: 1370,
+          rangeKind: 'quarterly',
+        }),
+      ],
+      2027
+    );
+    expect(out[0].researchId).toBe(13999);
   });
 
   it('늦게 발표된 값이 이기고 연평균 오름차순으로 정렬한다', () => {
@@ -94,6 +142,16 @@ describe('연도 탭', () => {
     expect(pickDefaultYear([2026, 2027], 2026)).toBe(2027);
     expect(pickDefaultYear([2029], 2027)).toBe(2029);
     expect(pickDefaultYear([], 2026)).toBeNull();
+  });
+
+  it('defaultYear — 내년 기관이 MIN_DEFAULT_BROKERS 곳 미만이면 올해(2027-01 에 2028 이 1곳뿐인 경우)', () => {
+    const rows = [
+      ...['A', 'B', 'C', 'D'].map((b) => row({ broker: b, targetYear: 2027 })),
+      row({ broker: '메리츠증권', targetYear: 2028 }),
+    ];
+    expect(cardState(rows, 2027).defaultYear).toBe(2027);
+    const many = [...rows, ...['E', 'F'].map((b) => row({ broker: b, targetYear: 2028 }))];
+    expect(cardState(many, 2027).defaultYear).toBe(2028);
   });
 
   it('availableYears — 올해 이전 연도는 뺀다', () => {

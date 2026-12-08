@@ -49,6 +49,24 @@ EVIDENCE_SEP = " | "
 
 _NUM_TOKEN_RE = re.compile(r"\d{1,3}(?:,\d{3})+(?:\.\d+)?|\d+(?:\.\d+)?")
 
+# ── 근거 대조 강화(2026-12-08 최종 검토 — 오퍼스 검토자 · Codex 가 통과 구멍을 재현했다) ──
+# 글자(한글·영문)가 이보다 적은 조각은 「숫자 칸」 이다. 홀로 대조하면 원문 어디에든 그 수만 있으면
+# 통과하므로, 바로 앞 긴 조각이 원문에 나온 자리 뒤 ANCHOR_WINDOW 자 안에서만 찾는다.
+SHORT_PIECE_LETTERS = 2
+ANCHOR_WINDOW = 300
+# 근거 문장에 달러 표지가 없으면(하나 14062 「연평균은2026년전망치1,432원…」) 원문에서 근거 바로 앞
+# DOLLAR_LOOKBACK 자 안에 있어야 한다 — 유로·엔 문단의 수가 원/달러로 실리는 것을 막는다.
+DOLLAR_LOOKBACK = 300
+_DOLLAR_RE = re.compile(r"(달러|USD|\$)", re.IGNORECASE)
+_OTHER_CCY_RE = re.compile(r"(유로|엔화|100엔|원/엔|엔/원|엔-원|위안|EUR|JPY|CNY|CNH)", re.IGNORECASE)
+# 연간 범위로 올리면 안 되는 단기 범위 표지(공백 지운 근거에 건다)
+_SHORT_TERM_RE = re.compile(r"(주간|이번주|금주|월간|단기|연말까지|남은기간|향후\d+주)")
+# 근거에 적힌 연도 — 2027년·2027F·’27년·27년. 「10년물」·「30년간」 같은 기간은 뺀다.
+_YEAR_RE = re.compile(
+    r"(?<!\d)(20\d{2})(?=년|[EF])|[’'‘`](\d{2})(?!\d)|(?<![\d.])(\d{2})(?=년(?!물|만|간|대|째|동안))"
+)
+_YEAR4_RE = re.compile(r"(?<!\d)(20\d{2})(?=년)")
+
 
 def is_candidate_title(title: str) -> bool:
     return bool(CANDIDATE_RE.search(title or ""))
@@ -64,11 +82,13 @@ def front_text(
     한도를 나눠 앞쪽이 뒤쪽 전망표를 밀어내지 않게 한다."""
     if not pdf_bytes:
         return ""
-    try:
-        with fitz.open(stream=pdf_bytes, filetype="pdf") as doc:
-            pages = [p.get_text() for p in doc]
-    except Exception:
-        return ""
+    # 판독 실패는 예외로 올린다 — 빈 글로 바꾸면 「전망 없음」 으로 기록돼 다시는 안 읽는다(Codex 4).
+    # 수집기가 error 로 남겨 MAX_ATTEMPTS 까지 다시 읽는다. pymupdf 는 HTML 바이트도 예외 없이 「PDF」 로
+    # 열어 버리므로(실측) 파일 머리를 직접 본다.
+    if not pdf_bytes.lstrip()[:5].startswith(b"%PDF"):
+        raise ValueError(f"PDF 가 아님: {pdf_bytes[:20]!r}")
+    with fitz.open(stream=pdf_bytes, filetype="pdf") as doc:
+        pages = [p.get_text() for p in doc]
     front = "\n".join(pages[:front_pages])[:front_chars]
     rest = list(enumerate(pages[front_pages:], start=front_pages + 1))
     fx = [i for i, t in rest if _FX_PAIR_RE.search(t) and _FX_WORD_RE.search(t)]
@@ -85,6 +105,7 @@ def front_text(
 
 
 def build_prompt(text: str, title: str, published_at: date) -> str:
+    example_year = published_at.year + 1  # 예시 연도를 박으면 하이쿠가 그 해를 베낀다(Codex 13)
     return f"""다음은 증권사 리포트 「{title}」(발표일 {published_at.isoformat()})의 PDF 텍스트다.
 PDF 추출 과정에서 띄어쓰기가 사라졌을 수 있다.
 
@@ -92,6 +113,7 @@ PDF 추출 과정에서 띄어쓰기가 사라졌을 수 있다.
 
 규칙:
 - 원/달러만. 엔·유로·위안·달러인덱스 등 다른 통화는 무시한다.
+- 이 리포트를 낸 기관 «자신의» 전망만. 다른 기관·해외 IB·컨센서스·설문 전망을 모은 표는 옮기지 않는다.
 - 리포트에 **숫자로 적힌 것만** 옮긴다. 추정·계산·반올림 금지. 없으면 null.
 - annual_avg = 그 연도의 연평균 전망치(「평균환율」·표의 「(평균)」 연간 열도 연평균이다). 연말·기말 값은 연평균이 아니다.
 - range_low/range_high = 리포트가 **그 연도 전체의 범위(연간 레인지·밴드·상단/하단)를 직접 밝힌 경우만**. 그때 range_kind = "stated". 아니면 셋 다 null.
@@ -104,7 +126,7 @@ PDF 추출 과정에서 띄어쓰기가 사라졌을 수 있다.
 - 원/달러 연간 전망이 없으면 {{"forecasts": []}}.
 
 출력은 JSON 하나만(설명·코드펜스 없이):
-{{"forecasts": [{{"target_year": 2027, "annual_avg": 1358, "range_low": null, "range_high": null, "range_kind": null, "q1": 1330, "q2": null, "q3": 1375, "q4": 1365, "evidence": "..."}}]}}
+{{"forecasts": [{{"target_year": {example_year}, "annual_avg": 1358, "range_low": null, "range_high": null, "range_kind": null, "q1": 1330, "q2": null, "q3": 1375, "q4": 1365, "evidence": "..."}}]}}
 
 <<<리포트 시작>>>
 {text}
@@ -128,7 +150,10 @@ def parse_response(raw: str) -> list[dict] | None:
         return None
     if not isinstance(obj, dict) or not isinstance(obj.get("forecasts"), list):
         return None
-    return [f for f in obj["forecasts"] if isinstance(f, dict)]
+    items = obj["forecasts"]
+    if not all(isinstance(f, dict) for f in items):  # [null, 42] 를 [] 로 접으면 「전망 없음」 이 된다(Codex 3)
+        return None
+    return items
 
 
 def _norm(s: str) -> str:
@@ -158,16 +183,91 @@ def _evidence_numbers(evidence: str) -> set[float]:
     return {float(t.replace(",", "")) for t in _NUM_TOKEN_RE.findall(evidence or "")}
 
 
-def validate_forecast(f: dict, published_at: date, source_text: str) -> tuple[bool, str]:
-    """하이쿠 원값(`fill_range` 전)을 검사한다. (통과 여부, 탈락 사유)."""
+def _letters(s: str) -> int:
+    return len(re.findall(r"[가-힣A-Za-z]", s))
+
+
+def _ends_mid_number(src: str, end: int, piece: str) -> bool:
+    """근거가 원문의 소수를 잘라 냈나 — 원문 「1358.9」 에 근거 「1358」(Codex 2)."""
+    return bool(piece) and piece[-1].isdigit() and re.match(r"\.\d", src[end : end + 2]) is not None
+
+
+def _locate_evidence(evidence: str, src: str) -> tuple[int | None, str]:
+    """근거 조각들을 원문에서 찾는다. (첫 조각의 원문 위치, 실패 사유)."""
+    groups: list[list[str]] = []
+    for raw in evidence.split("|"):
+        p = _norm(raw)
+        if not p:
+            continue
+        if _letters(p) >= SHORT_PIECE_LETTERS or not groups:
+            groups.append([p])
+        else:
+            groups[-1].append(p)
+    if not groups:
+        return None, "evidence 없음"
+    if _letters(groups[0][0]) < SHORT_PIECE_LETTERS:
+        return None, f"근거 첫 조각이 숫자뿐: {groups[0][0][:20]}"
+    first_pos: int | None = None
+    for g in groups:
+        head, cells = g[0], g[1:]
+        found = None
+        start = src.find(head)
+        while start >= 0 and found is None:
+            cursor = start + len(head)
+            ok = not _ends_mid_number(src, cursor, head)
+            for c in cells:
+                if not ok:
+                    break
+                i = src.find(c, cursor, cursor + ANCHOR_WINDOW + len(c))
+                ok = i >= 0 and not _ends_mid_number(src, i + len(c), c)
+                cursor = i + len(c)
+            if ok:
+                found = start
+            else:
+                start = src.find(head, start + 1)
+        if found is None:
+            return None, f"evidence 가 원문에 없음: {head[:40]}"
+        if first_pos is None:
+            first_pos = found
+    return first_pos, ""
+
+
+def _evidence_years(evidence_norm: str, published_at: date) -> set[int]:
+    years = set()
+    for m in _YEAR_RE.finditer(evidence_norm):
+        y = int(next(g for g in m.groups() if g))
+        y = y if y >= 100 else 2000 + y
+        if published_at.year - 2 <= y <= published_at.year + 3:
+            years.add(y)
+    return years
+
+
+def has_card_numbers(f: dict) -> bool:
+    """카드에 쓸 수가 있나 — 연평균 · 범위 양 끝 · 분기 평균 2개 이상 중 하나."""
+    if _num(f.get("annual_avg")) is not None:
+        return True
+    if _num(f.get("range_low")) is not None and _num(f.get("range_high")) is not None:
+        return True
+    return sum(1 for k in QUARTER_KEYS if _num(f.get(k)) is not None) >= 2
+
+
+def validate_forecast(
+    f: dict, published_at: date, source_text: str, source_is_evidence: bool = False
+) -> tuple[bool, str]:
+    """하이쿠 원값(`fill_range` 전)을 검사한다. (통과 여부, 탈락 사유).
+    source_is_evidence: 원문 없이 근거 자체를 원문으로 넘길 때(검사기) — 근거 «앞쪽» 달러 표지는 볼 수 없어 건너뛴다."""
     evidence = f.get("evidence") or ""
     if not evidence.strip():
         return False, "evidence 없음"
     src = _norm(source_text)
-    for piece in evidence.split("|"):
-        p = _norm(piece)
-        if p and p not in src:
-            return False, f"evidence 가 원문에 없음: {piece.strip()[:40]}"
+    pos, why = _locate_evidence(evidence, src)
+    if pos is None:
+        return False, why
+    if not _DOLLAR_RE.search(evidence):
+        if _OTHER_CCY_RE.search(evidence):
+            return False, "근거가 다른 통화"
+        if not source_is_evidence and not _DOLLAR_RE.search(src[max(0, pos - DOLLAR_LOOKBACK) : pos]):
+            return False, "근거 주변에 원/달러 표지 없음"
 
     try:
         year = int(f.get("target_year"))
@@ -175,6 +275,11 @@ def validate_forecast(f: dict, published_at: date, source_text: str) -> tuple[bo
         return False, "target_year 없음"
     if not (published_at.year <= year <= published_at.year + 2):
         return False, f"target_year 범위 밖: {year}"
+    ev_norm = _norm(evidence)
+    years = _evidence_years(ev_norm, published_at)
+    if years and year not in years:
+        return False, f"근거의 연도 {sorted(years)} ≠ 대상 연도 {year}"
+    year_words = {int(y) for y in _YEAR4_RE.findall(ev_norm)}
 
     nums = {k: _num(f.get(k)) for k in NUM_KEYS}
     in_evidence = _evidence_numbers(evidence)
@@ -185,18 +290,21 @@ def validate_forecast(f: dict, published_at: date, source_text: str) -> tuple[bo
             return False, f"{k} 값 범위 밖: {v}"
         if v not in in_evidence:
             return False, f"{k}={v:g} 가 근거에 없음"
+        if v in year_words:
+            return False, f"{k}={v:g} 는 근거의 연도"
 
     avg, low, high = nums["annual_avg"], nums["range_low"], nums["range_high"]
     if (low is None) != (high is None):
         return False, "range 한쪽만 있음"
     if low is not None and high is not None:
+        if _SHORT_TERM_RE.search(ev_norm):
+            return False, "범위가 단기(주간·월간·연말까지) 범위"
         if low > high:
             return False, f"range 하단>상단: {low:g}>{high:g}"
         if avg is not None and not (low <= avg <= high):
             return False, f"range 밖 연평균: {low:g}~{high:g} vs {avg:g}"
 
-    quarters = [nums[k] for k in QUARTER_KEYS if nums[k] is not None]
-    if avg is None and low is None and len(quarters) < 2:
+    if not has_card_numbers(f):
         return False, "카드에 쓸 숫자 없음"
     return True, ""
 
@@ -241,6 +349,26 @@ def fill_range(f: dict) -> dict:
         out["range_high"] = None
         out["range_kind"] = None
     return out
+
+
+def finalize_forecast(f: dict, published_at: date) -> dict | None:
+    """검사를 통과한 항목 → 지난 분기 비움 → 범위 채움. 비운 뒤 카드에 쓸 수가 없으면 None.
+    지운 뒤 다시 안 보면 「– / –」 줄이 같은 기관의 이전 정상 줄을 밀어낸다(오퍼스 5 · Codex 5)."""
+    g = drop_past_quarters(f, published_at)
+    if not has_card_numbers(g):
+        return None
+    return fill_range(g)
+
+
+def drop_duplicate_years(forecasts: list[dict]) -> tuple[list[dict], list[str]]:
+    """같은 대상 연도 항목이 둘 이상이면(시나리오별 전망 등) 그 연도는 통째로 뺀다 — 어느 쪽이 본 전망인지
+    코드가 모르고, 한 번의 upsert 에 같은 키가 두 번 들어가면 Postgres 가 배치 전체를 거부한다."""
+    counts: dict[int, int] = {}
+    for f in forecasts:
+        counts[int(f["target_year"])] = counts.get(int(f["target_year"]), 0) + 1
+    dup = {y: n for y, n in counts.items() if n > 1}
+    kept = [f for f in forecasts if int(f["target_year"]) not in dup]
+    return kept, [f"{y}: 같은 연도 항목 {n}개 중복" for y, n in sorted(dup.items())]
 
 
 def build_rows(forecasts: list[dict], meta: dict) -> list[dict]:
