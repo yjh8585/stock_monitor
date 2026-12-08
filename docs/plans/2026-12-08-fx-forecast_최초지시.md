@@ -122,9 +122,9 @@
 - Produces: `fx_forecast_scans`(naver_research_id int PK · title text · broker text · published_at date · result text check in ('found','none','rejected','error') · note text · attempts int not null default 1 · scanned_at timestamptz default now())
 - RLS: 둘 다 enable. `fx_forecasts` 만 anon·authenticated SELECT 정책(공개 데이터). `fx_forecast_scans` 는 정책 없음(service_role 전용)
 
-- [ ] **Step 1:** 마이그레이션 작성 → Supabase MCP `apply_migration` 으로 적용
-- [ ] **Step 2:** 확인 — `execute_sql`: `select count(*) from fx_forecasts` → 0 · 시험 행 1개를 scans 에 넣고 anon 키로 REST `GET /rest/v1/fx_forecast_scans` → 상태 코드와 함께 기록, **행이 하나도 안 보이면 통과**(빈 배열이든 권한 오류든) → 시험 행 삭제
-- [ ] **Step 3:** 타입 재생성 · Architecture §7 갱신 · 커밋
+- [x] **Step 1:** 마이그레이션 작성 → Supabase MCP `apply_migration` 으로 적용
+- [x] **Step 2:** 확인 — `execute_sql`: `select count(*) from fx_forecasts` → 0 · 시험 행 1개를 scans 에 넣고 anon 키로 REST `GET /rest/v1/fx_forecast_scans` → 상태 코드와 함께 기록, **행이 하나도 안 보이면 통과**(빈 배열이든 권한 오류든) → 시험 행 삭제
+- [x] **Step 3:** 타입 재생성 · Architecture §7 갱신 · 커밋
 
 ### Task 2: 추출 순수 함수 `scripts/lib/fx_forecast_extract.py`
 
@@ -155,7 +155,7 @@
 
 프롬프트가 정해야 할 것(문구는 구현자가 쓴다): 원/달러(USD/KRW)만 · 리포트에 숫자로 적힌 것만(추정·계산 금지) · `evidence` 는 원문을 그대로 옮긴 문장(여러 문장이면 이어 붙임) · 분기 값은 분기 **평균** 전망일 때만(분기말이면 비움) · 연간 레인지를 명시했을 때만 `range_kind="stated"` · 전망이 없으면 `{"forecasts": []}`.
 
-- [ ] **Step 1: 실패하는 시험 작성** — `test_fx_forecast_extract.py`
+- [x] **Step 1: 실패하는 시험 작성** — `test_fx_forecast_extract.py`
   - `is_candidate_title`: 걸려야 함 `["[2027년 환율 전망] 흑자는 쌓여도, 원화를 움직이는 건 자금의 방향", "신한 FX Check-up", "2027 Outlook #3 (해설판) Asymmetry", "[2027년 외환시장 전망] 금리차에서 AI 자금 흐름으로"]` · 걸리면 안 됨 `["[신흥국 전략] 인도, 기준금리 50bp 인상 배경", "2027년 국고채 발행: 장기물 비중 축소가 절실"]`
   - 공통 원문 `SRC = "2027년달러-원은연평균1,358원전망. 분기평균기준1분기1,330원에서3분기1,375원까지상승한뒤4분기1,365원으로소폭하락전망"`, 근거 = SRC 그대로
   - `validate_forecast`: `annual_avg=1358, q1=1330, q3=1375, q4=1365, target_year=2027`, 발표일 2026-11-25 → `(True, "")`
@@ -169,10 +169,10 @@
   - `fill_range`: stated 없음 + 분기 3개 → `range_low=1330, range_high=1375, range_kind="quarterly"` · stated 있으면 그대로 · 분기 1개뿐이면 범위 None
   - `parse_response`: 코드펜스로 감싼 JSON → 목록 · `{"forecasts": []}` → `[]` · 깨진 문자열 → `None`
   - `build_rows`: 한 리포트에서 2026·2027 두 항목 → 행 2개, 각 행 `target_year` 가 다르고 `pair == "USDKRW"`
-- [ ] **Step 2:** `scripts/venv/Scripts/python.exe -m pytest scripts/lib/test_fx_forecast_extract.py -q` → FAIL(모듈 없음)
-- [ ] **Step 3:** 구현. 근거 대조는 숫자·근거 양쪽에서 쉼표·공백을 지운 뒤 정수부 문자열(`"1358"`)이 근거에 있는지 본다
-- [ ] **Step 4:** 같은 명령 → PASS · `pytest scripts/lib -q` 전체도 PASS
-- [ ] **Step 5:** 커밋
+- [x] **Step 2:** `scripts/venv/Scripts/python.exe -m pytest scripts/lib/test_fx_forecast_extract.py -q` → FAIL(모듈 없음)
+- [x] **Step 3:** 구현. 근거 대조는 숫자·근거 양쪽에서 쉼표·공백을 지운 뒤 정수부 문자열(`"1358"`)이 근거에 있는지 본다
+- [x] **Step 4:** 같은 명령 → PASS · `pytest scripts/lib -q` 전체도 PASS
+- [x] **Step 5:** 커밋
 
 ### Task 3: 수집기 `scripts/collect_fx_forecast.py`
 
@@ -198,9 +198,9 @@
 7. 쓰기 순서: **`fx_forecasts` 먼저** — 같은 researchId 의 기존 행 중 이번 결과에 없는 대상 연도 행은 지운다(재추출 때 낡은 오독이 남지 않게), 그다음 upsert(on_conflict `naver_research_id,pair,target_year`) → 성공한 뒤에만 `fx_forecast_scans` upsert(found/none/rejected/error · attempts+1). 쓰기 실패는 그 리포트를 건너뛰고 끝에 exit 2
 8. stdout 마지막 줄 = 요약 JSON(`candidates, read, found_rows, none, rejected, errors, truncated`)
 
-- [ ] **Step 1:** 구현
-- [ ] **Step 2:** `PYTHONIOENCODING=utf-8 scripts/venv/Scripts/python.exe scripts/collect_fx_forecast.py --ids 14062 --dry-run --dump <스크래치>/fx` → exit 0, `14062.json` 에 `annual_avg` 1358·`target_year` 2027
-- [ ] **Step 3:** 커밋
+- [x] **Step 1:** 구현
+- [x] **Step 2:** `PYTHONIOENCODING=utf-8 scripts/venv/Scripts/python.exe scripts/collect_fx_forecast.py --ids 14062 --dry-run --dump <스크래치>/fx` → exit 0, `14062.json` 에 `annual_avg` 1358·`target_year` 2027
+- [x] **Step 3:** 커밋
 
 ### Task 4: 검사기 `scripts/verify_fx_forecast.py`
 
@@ -213,8 +213,8 @@
 - Consumes: `validate_forecast`
 - Produces: 기본 실행 = DB 의 `fx_forecasts` 전 행(`.order('id').range()` 로 1,000행씩 끝까지)을 검사 → 위반 0 이면 exit 0, 있으면 행 id·사유를 출력하고 exit 1. 원문 텍스트는 DB 에 없으므로 여기서는 「근거 안 숫자 일치·값 범위·순서·대상 연도」만 다시 본다(`validate_forecast` 를 `source_text=evidence` 로 호출). **본 검사 전에** 「걸려야 할/걸리면 안 될 표본」(Task 2 시험의 하나증권 쌍)으로 자기 검사를 하고, 어긋나면 exit 2. `--golden` = 정답표에 **적힌 researchId 들만** DB 와 대상 연도별로 맞대어 연평균·범위·분기 차이를 표로 출력(차이 0 이면 exit 0 · 정답표에 있는데 DB 에 없음 = 「놓침」 · 그 researchId 의 DB 행 중 정답표에 없는 연도 = 「오독 후보」)
 
-- [ ] **Step 1:** 구현 · 빈 DB 에서 `verify_fx_forecast.py` → exit 0
-- [ ] **Step 2:** AGENTS.md 「검증 명령」에 한 줄(통과 = exit 0) · 커밋
+- [x] **Step 1:** 구현 · 빈 DB 에서 `verify_fx_forecast.py` → exit 0
+- [x] **Step 2:** AGENTS.md 「검증 명령」에 한 줄(통과 = exit 0) · 커밋
 
 ### Task 5: 로컬 시험 — 하이쿠 ↔ 정답표 대조 (D9 ①)
 
@@ -222,11 +222,11 @@
 
 - Modify: `scripts/lib/fixtures/fx_forecast_golden.json` · (어긋남에 따라) `fx_forecast_extract.py` 지시문·필터·쪽 선택 · 이 계획서 「로컬 시험 결과」 절(새로 붙인다)
 
-- [ ] **Step 1:** `collect_fx_forecast.py --since 2026-08-01 --dry-run --dump <스크래치>/fx` — 후보 수·하이쿠 호출 수·found 수 기록
-- [ ] **Step 2:** 정답표 작성 — **PDF 원본 전체**(덤프 텍스트가 아니라 — 덤프는 이미 쪽 선택을 거쳤다)에서 **내가 직접** 기관·대상 연도·연평균·범위·분기·근거 쪽을 읽어 golden JSON 에 적는다. 대상 = found 전부 + none 중 제목에 「전망」·연도가 든 것 + `titles.tsv` 에서 **후보에서 빠진** 제목을 훑어 전망 리포트로 보이는 것(필터 누락 점검)
-- [ ] **Step 3:** 실제 적재(`--dry-run` 없이) → `verify_fx_forecast.py` exit 0 · `verify_fx_forecast.py --golden` 으로 놓침·오독·값 차이 표
-- [ ] **Step 4:** 차이마다 원인 분류(지시문 / 쪽 선택 / 제목 필터 / 근거 대조) → 고치고 `--ids <해당 id들>` 로 재처리(낡은 연도 행은 수집기 7번 규칙이 지운다). **차이 0 또는 남은 차이마다 이유가 적힐 때까지** 반복
-- [ ] **Step 5:** 결과(편수·차이·고친 것)를 이 문서 「로컬 시험 결과」에 적고 사용자에게 보고 · 커밋
+- [x] **Step 1:** `collect_fx_forecast.py --since 2026-08-01 --dry-run --dump <스크래치>/fx` — 후보 수·하이쿠 호출 수·found 수 기록
+- [x] **Step 2:** 정답표 작성 — **PDF 원본 전체**(덤프 텍스트가 아니라 — 덤프는 이미 쪽 선택을 거쳤다)에서 **내가 직접** 기관·대상 연도·연평균·범위·분기·근거 쪽을 읽어 golden JSON 에 적는다. 대상 = found 전부 + none 중 제목에 「전망」·연도가 든 것 + `titles.tsv` 에서 **후보에서 빠진** 제목을 훑어 전망 리포트로 보이는 것(필터 누락 점검)
+- [x] **Step 3:** 실제 적재(`--dry-run` 없이) → `verify_fx_forecast.py` exit 0 · `verify_fx_forecast.py --golden` 으로 놓침·오독·값 차이 표
+- [x] **Step 4:** 차이마다 원인 분류(지시문 / 쪽 선택 / 제목 필터 / 근거 대조) → 고치고 `--ids <해당 id들>` 로 재처리(낡은 연도 행은 수집기 7번 규칙이 지운다). **차이 0 또는 남은 차이마다 이유가 적힐 때까지** 반복
+- [x] **Step 5:** 결과(편수·차이·고친 것)를 이 문서 「로컬 시험 결과」에 적고 사용자에게 보고 · 커밋
 
 ### Task 6: 카드 화면
 
@@ -244,11 +244,11 @@
   - `FxForecastCard({ rows }: { rows: FxForecastRow[] })` — 클라이언트 컴포넌트(연도 탭 상태). 외곽은 `SeriesChart` 와 같은 `rounded-xl bg-card p-3 ring-1 ring-foreground/10`. 탭은 `components/ui/tabs`. 표 열 = 기관(PDF 링크) · 연평균 · 범위(quarterly 면 `*`) · 발표일(MM-DD). 낡은 줄은 `text-muted-foreground opacity-60`. 아래 = 「중앙값 X · 최저~최고 A~B (6개월 이내 n곳)」 · 「\* 분기 평균 전망의 최저~최고」 · 「출처: 네이버 증권 리서치(경제분석) · 하이쿠 추출」. 행이 없으면 「수집된 전망 없음」
 - 숫자는 `toLocaleString('ko-KR', {maximumFractionDigits: 0})`, `tabular-nums`. 글자 크기는 `docs/chart-guide.md §5` 토큰
 
-- [ ] **Step 1: 실패하는 시험** — `select.test.ts`: (a) 신한 같은 날 2편 → researchId 큰 쪽 1줄 (b) 오늘 2026-12-08(서울) 기준 2026-06-08 발표 = stale 아님 · 2026-06-07 = stale · stale 줄은 summarize 의 used 에서 빠지고 stale 에 센다 (c) `pickDefaultYear([2027], 2027) === 2027` · `pickDefaultYear([2026, 2027], 2026) === 2027` · `pickDefaultYear([2029], 2027) === 2029` · `pickDefaultYear([], 2026) === null` (d) 연평균 [1320, 1358, 1300] → median 1320 (e) 빈 배열 → `{median:null, low:null, high:null, used:0, stale:0}` (f) `FxForecastCard` 를 `react-dom/server` 의 `renderToStaticMarkup` 으로 `rows=[]` 렌더 → 「수집된 전망 없음」 포함 · 2줄(하나는 quarterly) 렌더 → `*` 1개
-- [ ] **Step 2:** `npx vitest run lib/fx-forecast` → FAIL
-- [ ] **Step 3:** 구현 + 태그 세 곳 + 페이지 배치
-- [ ] **Step 4:** `npx vitest run lib/fx-forecast` PASS · `scripts/venv/Scripts/python.exe scripts/verify_revalidate_tags.py` exit 0 · `npm run check-all` 통과 · 검사기는 태그 «값»만 보므로 `revalidate.py` 에서 `'fx_forecasts'` 가 **키 `fx_forecasts` 아래**에 있는지 눈으로 한 번 더(Codex 지적 26)
-- [ ] **Step 5:** `npm run dev` 후 `~/.claude/scripts/headless_check.py` 로 `/etc/fx` 를 찍어 카드·탭·별표·흐린 줄을 Read 로 확인(1440px·모바일 폭) · 커밋
+- [x] **Step 1: 실패하는 시험** — `select.test.ts`: (a) 신한 같은 날 2편 → researchId 큰 쪽 1줄 (b) 오늘 2026-12-08(서울) 기준 2026-06-08 발표 = stale 아님 · 2026-06-07 = stale · stale 줄은 summarize 의 used 에서 빠지고 stale 에 센다 (c) `pickDefaultYear([2027], 2027) === 2027` · `pickDefaultYear([2026, 2027], 2026) === 2027` · `pickDefaultYear([2029], 2027) === 2029` · `pickDefaultYear([], 2026) === null` (d) 연평균 [1320, 1358, 1300] → median 1320 (e) 빈 배열 → `{median:null, low:null, high:null, used:0, stale:0}` (f) `FxForecastCard` 를 `react-dom/server` 의 `renderToStaticMarkup` 으로 `rows=[]` 렌더 → 「수집된 전망 없음」 포함 · 2줄(하나는 quarterly) 렌더 → `*` 1개
+- [x] **Step 2:** `npx vitest run lib/fx-forecast` → FAIL
+- [x] **Step 3:** 구현 + 태그 세 곳 + 페이지 배치
+- [x] **Step 4:** `npx vitest run lib/fx-forecast` PASS · `scripts/venv/Scripts/python.exe scripts/verify_revalidate_tags.py` exit 0 · `npm run check-all` 통과 · 검사기는 태그 «값»만 보므로 `revalidate.py` 에서 `'fx_forecasts'` 가 **키 `fx_forecasts` 아래**에 있는지 눈으로 한 번 더(Codex 지적 26)
+- [x] **Step 5:** `npm run dev` 후 `~/.claude/scripts/headless_check.py` 로 `/etc/fx` 를 찍어 카드·탭·별표·흐린 줄을 Read 로 확인(1440px·모바일 폭) · 커밋
 
 ### Task 7: GHA 주 1회 + 문서 (D9 ③ — Task 5 보고 뒤에만)
 
@@ -257,9 +257,9 @@
 - Create: `.github/workflows/collect-fx-forecast.yml`(`collect-macro-outlook.yml` 의 틀 그대로 · cron `'0 23 * * 0'` = 월 08:00 KST · `workflow_dispatch` · secrets 5개 동일)
 - Modify: `Architecture.md §10`(워크플로) · 부록 C(`scripts/lib/fx_forecast_extract.py` · `lib/fx-forecast/`) · `docs/commands.md`(수집·검사 명령 한 줄씩)
 
-- [ ] **Step 0:** 인프라 파일 게이트 — 만들기 전에 AskUserQuestion 질문 본문에 `collect-fx-forecast.yml` 파일명을 적어 승인받는다(훅이 강제). AGENTS 「리포트 수집·요약을 GHA 로 옮기지 말 것」은 요금 기준이고, 이 수집기는 API 요금을 알고 고른 것(추가 2 「가」)임을 질문에 적는다
-- [ ] **Step 1:** 워크플로 작성 → 문서와 함께 **커밋 → 푸시** → `gh workflow run collect-fx-forecast.yml` → 성공 · 로그 마지막 줄 JSON 확인(신규 0건이어도 정상)
-- [ ] **Step 2:** 운영 `/etc/fx` 에서 카드 확인
+- [x] **Step 0:** 인프라 파일 게이트 — 만들기 전에 AskUserQuestion 질문 본문에 `collect-fx-forecast.yml` 파일명을 적어 승인받는다(훅이 강제). AGENTS 「리포트 수집·요약을 GHA 로 옮기지 말 것」은 요금 기준이고, 이 수집기는 API 요금을 알고 고른 것(추가 2 「가」)임을 질문에 적는다
+- [x] **Step 1:** 워크플로 작성 → 문서와 함께 **커밋 → 푸시** → `gh workflow run collect-fx-forecast.yml` → 성공 · 로그 마지막 줄 JSON 확인(신규 0건이어도 정상)
+- [x] **Step 2:** 운영 `/etc/fx` 에서 카드 확인
 
 ## 로컬 시험 결과 (2026-12-08 · Task 5)
 
@@ -276,6 +276,15 @@
 - 올바른 거절 확인: 「1,200원대」(iM 14095) · 연말 전망(IBK 13871) · 2035 장기 균형(신한 13856) · 분기말 시나리오만(유안타 13855) · 상·하반기 국면도 범위(신한 13948 PPT 원문) · 숫자 없는 방향 전망(IBK 14013).
 - 남겨 둔 것: 14001(신한 자산배분 「원/달러1,300~1,380원」)은 기간이 모호해 정답표에서 뺐다(같은 날 14003 이 카드에 올라 화면 영향 없음).
 - 사용자 지시(2026-12-08 「최신 꺼부터 수집해서 화면 구성해서 보여줘 · 푸시해서 프로덕션」 · 「개발서버 띄우지 말고 프로덕션에서 확인」)로 Task 5 보고 전에 Task 6·7 을 당겨 배포했다. 프로덕션 첫 빌드는 `cacheComponents` 사전 렌더가 `new Date()` 에서 멈춰 실패 → 카드 칸만 `Suspense` + `connection()` 으로 갈라 해결.
+
+## 최종 검토 반영 (2026-12-08 · 커밋 ee0b3b29)
+
+오퍼스 검토자(Important 8 · Minor 6)와 Codex diff(중요 11 · 사소 3)를 따로 돌려 합쳤다(겹침 4). 중요 지적은 시험으로 먼저 재현하고 고쳤다 — 장부(`.superpowers/`, git 무시)의 `Final:` 줄이 원본이다.
+
+- **고침**: 같은 날 여러 편이면 연평균·기관이 밝힌 범위가 있는 편 먼저(신한 11-09 4편 — 프로덕션 신한 줄이 「1,300~1,370\*」→「1,300~1,420」) · 내년 기관 3곳 미만이면 올해 탭 기본 · 근거 대조(숫자뿐 조각 · 다른 통화 · 근거 앞쪽 달러 표지 · 다른 연도 · 연도=값 · 원문 소수 절삭 · 단기 범위) · 지시문(자기 기관만 · 예시 연도 = 발표 연도+1) · 지난 분기 비운 뒤 숫자 없는 줄·같은 연도 2개 제외 · 깨진 응답·HTML PDF = error · 적재 먼저 삭제 나중 · exit 5 · 검사기 분기 범위 대조. 정상 21행을 하이쿠에 보낸 원문과 다시 대조해 탈락 0.
+- **판단(그대로 둠)**: 조회 실패 `[]` 가 하루 캐시됨(Task 6 명세·레포 관례) · 리포트 하나의 404 는 그 리포트만 error(즉시 중단은 401·403·429) · 하이쿠가 원문에 없는 수를 붙여 만드는 경우·음수 · 요약 최저~최고가 명시 밴드와 분기 범위를 섞음(D6 그대로 · 사용자 판단 몫) · 12월 발표의 올해 4분기 · 검사기는 원문이 없어 근거 앞쪽 달러 표지를 건너뜀(`source_is_evidence`).
+- **미룬 사소한 것**: 「6개월 이내 n곳」 이 연평균 없는 줄까지 셈 · 분기 최저~최고를 stated 로 낸 응답 · 검사기가 주간 GHA 에 없음 · 목록 밖 error 재읽기 실패가 scans 메타를 None 으로 덮음 · 영구 403 PDF 하나가 매주 수집을 멈출 수 있음 · `FX_FORECAST_MODEL` 이 하이쿠 외 값도 받음 · 상세 `writeDate` 시간대 · `found_rows` 가 쓰기 전에 셈.
+- 「남겨 둔 것」의 6개월 기준·제목 핵심어는 그대로 둔다 — 로컬 시험의 놓침은 제목이 아니라 쪽 고르기·지시문 탓이었다.
 
 ## Codex 계획서↔코드 대조 반영 (2026-12-08)
 
