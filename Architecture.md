@@ -207,6 +207,8 @@ vercel.json               # 배포 설정 (Vercel cron 미사용)
 | `related-stocks/` · `domestic/` · `parts-top100/` · `oem/` · `oem-companies/<slug>/` · `hansae/` · `naver/` · `sentiment/` · `chat/` | 페이지별 `source.ts`(+ 일부 `aggregate.ts` pure + 단위 테스트)                                                                                                                                                                                |
 | `reports/`                                                                                                                           | **레이어드** — `dto/`(Zod) + `repositories/post.repository.ts` + `services/*`. 단순 CRUD는 caller 가 `PostRepository` 직접, 라이프사이클만 `PostService`                                                                                      |
 
+**`scripts/lib/fx_forecast_extract.py`** (신규 2026-12-08, `test_fx_forecast_extract.py` 동반) — 환율 전망 카드 수집기(`collect_fx_forecast.py`)의 순수 함수: 제목 필터 · PDF 앞쪽 글 · 하이쿠 지시문 · 응답 파싱(정상 빈 결과 `[]` / 깨짐 `None`) · **근거 대조**(근거 문장이 PDF 원문에 있고 숫자가 근거 속 완전한 수와 같을 때만 통과) · 분기 평균으로 범위 채움. 네이버 경제분석 분류는 `naver_research.KIND_ECONOMY`(🔴 `KINDS` 에는 넣지 않는다 — 휴머노이드 리서치 수집 순회가 바뀐다).
+
 **`scripts/lib/` 우즈벡 통계 모듈** (신규 2026-12-04, `test_*.py` 동반) — `uz_snapshots.py`: 기사별 1~N월 누계를 `uzbekistan_auto_stats`(`period_type='ytd'`)에 출처별로 쌓고 월·연 행을 그 전부에서 다시 계산한다. 출처 순위 `SOURCE_RANK`(원문 > 중계)로 원문이 들어오면 자동 치환 · 재계산 범위는 `model`(차종)/`company`(회사)로 갈라 다른 행을 안 건드린다. `uz_text.py`: stat.uz·UzDaily 본문 파서(기간·차종 표기).
 
 **`scripts/lib/` 차종 경쟁 분석 파이프라인 모듈** (신규 2026-08-13, 전부 `test_*.py` 동반) — 계산·조립은 Python 한 곳에서만 하고 결과를 `oem_model_outlook`(JSONB 포함)에 저장한다. TS 쪽은 표시만 하므로 로직이 두 언어로 갈리지 않는다.

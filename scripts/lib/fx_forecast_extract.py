@@ -1,0 +1,234 @@
+"""원/달러 연간 전망 추출 — 순수 함수만(네트워크·DB 없음).
+
+수집기 `collect_fx_forecast.py` 가 부른다. 계획 = docs/plans/2026-12-08-fx-forecast_최초지시.md
+
+흐름: 제목 필터(`is_candidate_title`) → PDF 앞부분 글(`front_text`) → 하이쿠 지시문(`build_prompt`)
+      → 응답 파싱(`parse_response`) → 근거 대조(`validate_forecast`) → 범위 채움(`fill_range`)
+      → DB 행(`build_rows`).
+
+🔴 근거 대조가 이 모듈의 핵심이다. 하이쿠가 숫자를 지어내도 걸러지도록
+   ① 근거 문장이 PDF 원문에 실제로 있고 ② 각 숫자가 근거 속 «완전한 수» 와 같을 때만 통과시킨다.
+   정수부 부분일치(「1358」 in 근거)는 쓰지 않는다 — 1,358.9 로 1358.1 이 통과한다(Codex 대조 6).
+
+🔴 pymupdf 는 한국어 PDF 의 띄어쓰기를 지운다(「연평균1,358원」). 그래서 원문·근거 모두 공백과
+   쉼표를 지운 뒤 비교한다.
+"""
+from __future__ import annotations
+
+import json
+import re
+from datetime import date
+from typing import Any
+
+import fitz  # pymupdf
+
+PAIR = "USDKRW"
+
+# 제목 후보 — 「넓게 읽기」(사용자 선택 2026-12-08). 전망치가 없는 리포트는 하이쿠가 [] 로 돌려준다.
+# `Outlook` 은 메리츠 「2027 Outlook #3」 처럼 한국어 「전망」 없이 영어로만 단 제목 때문에 넣었다.
+CANDIDATE_RE = re.compile(r"(환율|외환|FX|달러|원화|전망|Outlook)", re.IGNORECASE)
+
+# 뒤쪽 쪽에서 전망표를 찾는 표지
+_FORECAST_PAGE_RE = re.compile(r"(연평균|분기\s*평균|전망치|Forecast)", re.IGNORECASE)
+
+# 원/달러로 상식적인 값의 범위
+SANE_MIN = 800
+SANE_MAX = 2500
+
+NUM_KEYS = ("annual_avg", "range_low", "range_high", "q1", "q2", "q3", "q4")
+QUARTER_KEYS = ("q1", "q2", "q3", "q4")
+
+# 근거를 여러 문장으로 줄 때 하이쿠가 쓰는 구분자(지시문과 짝)
+EVIDENCE_SEP = " | "
+
+_NUM_TOKEN_RE = re.compile(r"\d{1,3}(?:,\d{3})+(?:\.\d+)?|\d+(?:\.\d+)?")
+
+
+def is_candidate_title(title: str) -> bool:
+    return bool(CANDIDATE_RE.search(title or ""))
+
+
+def front_text(
+    pdf_bytes: bytes,
+    front_pages: int = 8,
+    front_chars: int = 15000,
+    extra_chars: int = 15000,
+) -> str:
+    """앞쪽 몇 쪽 + 뒤쪽에서 전망 표지가 있는 쪽. 한도를 나눠 앞쪽이 뒤쪽 전망표를 밀어내지 않게 한다."""
+    if not pdf_bytes:
+        return ""
+    try:
+        with fitz.open(stream=pdf_bytes, filetype="pdf") as doc:
+            pages = [p.get_text() for p in doc]
+    except Exception:
+        return ""
+    front = "\n".join(pages[:front_pages])[:front_chars]
+    extra_parts: list[str] = []
+    used = 0
+    for i, t in enumerate(pages[front_pages:], start=front_pages + 1):
+        if not _FORECAST_PAGE_RE.search(t):
+            continue
+        chunk = f"\n[p{i}]\n{t}"
+        if used + len(chunk) > extra_chars:
+            break
+        extra_parts.append(chunk)
+        used += len(chunk)
+    return front + "".join(extra_parts)
+
+
+def build_prompt(text: str, title: str, published_at: date) -> str:
+    return f"""다음은 증권사 리포트 「{title}」(발표일 {published_at.isoformat()})의 PDF 텍스트다.
+PDF 추출 과정에서 띄어쓰기가 사라졌을 수 있다.
+
+이 리포트가 제시한 **원/달러(USD/KRW, 달러-원) 환율의 연간 전망**을 뽑아라.
+
+규칙:
+- 원/달러만. 엔·유로·위안·달러인덱스 등 다른 통화는 무시한다.
+- 리포트에 **숫자로 적힌 것만** 옮긴다. 추정·계산·반올림 금지. 없으면 null.
+- annual_avg = 그 연도의 연평균 전망치.
+- range_low/range_high = 리포트가 **연간 범위(레인지·밴드·상단/하단)를 직접 밝힌 경우만**. 그때 range_kind = "stated". 아니면 셋 다 null.
+- q1~q4 = **분기 평균** 전망치일 때만. 분기말(기말) 값이면 비운다.
+- 연도별로 항목을 하나씩 만든다(예: 올해 남은 기간 전망과 내년 전망이 함께 있으면 2개).
+- 단기(주간·월간) 전망만 있고 연간·분기 전망이 없으면 항목을 만들지 않는다.
+- evidence = 숫자가 적힌 원문 문장을 **글자 그대로** 복사한다(띄어쓰기 없는 모양 그대로). 문장이 여러 개면 " | " 로 이어 붙인다. 요약·의역 금지.
+- 원/달러 연간 전망이 없으면 {{"forecasts": []}}.
+
+출력은 JSON 하나만(설명·코드펜스 없이):
+{{"forecasts": [{{"target_year": 2027, "annual_avg": 1358, "range_low": null, "range_high": null, "range_kind": null, "q1": 1330, "q2": null, "q3": 1375, "q4": 1365, "evidence": "..."}}]}}
+
+<<<리포트 시작>>>
+{text}
+<<<리포트 끝>>>
+"""
+
+
+def parse_response(raw: str) -> list[dict] | None:
+    """정상 빈 결과는 [], 깨진 JSON·모양 불일치는 None — 둘을 섞으면 깨진 리포트를 영영 건너뛴다."""
+    if not raw:
+        return None
+    s = raw.strip()
+    s = re.sub(r"^```(?:json)?\s*", "", s)
+    s = re.sub(r"\s*```$", "", s)
+    m = re.search(r"\{.*\}", s, re.DOTALL)
+    if not m:
+        return None
+    try:
+        obj = json.loads(m.group(0))
+    except json.JSONDecodeError:
+        return None
+    if not isinstance(obj, dict) or not isinstance(obj.get("forecasts"), list):
+        return None
+    return [f for f in obj["forecasts"] if isinstance(f, dict)]
+
+
+def _norm(s: str) -> str:
+    return re.sub(r"[\s,]", "", s or "")
+
+
+def _num(v: Any) -> float | None:
+    if v is None or isinstance(v, bool):
+        return None
+    if isinstance(v, (int, float)):
+        return float(v)
+    if isinstance(v, str):
+        try:
+            return float(v.replace(",", "").strip())
+        except ValueError:
+            return None
+    return None
+
+
+def _evidence_numbers(evidence: str) -> set[float]:
+    flat = re.sub(r"\s", "", evidence or "")
+    return {float(t.replace(",", "")) for t in _NUM_TOKEN_RE.findall(flat)}
+
+
+def validate_forecast(f: dict, published_at: date, source_text: str) -> tuple[bool, str]:
+    """하이쿠 원값(`fill_range` 전)을 검사한다. (통과 여부, 탈락 사유)."""
+    evidence = f.get("evidence") or ""
+    if not evidence.strip():
+        return False, "evidence 없음"
+    src = _norm(source_text)
+    for piece in evidence.split("|"):
+        p = _norm(piece)
+        if p and p not in src:
+            return False, f"evidence 가 원문에 없음: {piece.strip()[:40]}"
+
+    try:
+        year = int(f.get("target_year"))
+    except (TypeError, ValueError):
+        return False, "target_year 없음"
+    if not (published_at.year <= year <= published_at.year + 2):
+        return False, f"target_year 범위 밖: {year}"
+
+    nums = {k: _num(f.get(k)) for k in NUM_KEYS}
+    in_evidence = _evidence_numbers(evidence)
+    for k, v in nums.items():
+        if v is None:
+            continue
+        if not (SANE_MIN <= v <= SANE_MAX):
+            return False, f"{k} 값 범위 밖: {v}"
+        if v not in in_evidence:
+            return False, f"{k}={v:g} 가 근거에 없음"
+
+    avg, low, high = nums["annual_avg"], nums["range_low"], nums["range_high"]
+    if (low is None) != (high is None):
+        return False, "range 한쪽만 있음"
+    if low is not None and high is not None:
+        if low > high:
+            return False, f"range 하단>상단: {low:g}>{high:g}"
+        if avg is not None and not (low <= avg <= high):
+            return False, f"range 밖 연평균: {low:g}~{high:g} vs {avg:g}"
+
+    quarters = [nums[k] for k in QUARTER_KEYS if nums[k] is not None]
+    if avg is None and low is None and len(quarters) < 2:
+        return False, "카드에 쓸 숫자 없음"
+    return True, ""
+
+
+def fill_range(f: dict) -> dict:
+    """명시 범위가 없고 분기 평균이 2개 이상이면 그 최저~최고로 채운다(range_kind='quarterly' → 화면 별표)."""
+    out = dict(f)
+    if _num(out.get("range_low")) is not None and _num(out.get("range_high")) is not None:
+        out["range_kind"] = "stated"
+        return out
+    quarters = [_num(out.get(k)) for k in QUARTER_KEYS]
+    quarters = [q for q in quarters if q is not None]
+    if len(quarters) >= 2:
+        out["range_low"] = min(quarters)
+        out["range_high"] = max(quarters)
+        out["range_kind"] = "quarterly"
+    else:
+        out["range_low"] = None
+        out["range_high"] = None
+        out["range_kind"] = None
+    return out
+
+
+def build_rows(forecasts: list[dict], meta: dict) -> list[dict]:
+    """통과한 항목 + 리포트 메타 → fx_forecasts 행. 대상 연도마다 한 행."""
+    rows = []
+    pub = meta["published_at"]
+    for f in forecasts:
+        rows.append(
+            {
+                "pair": PAIR,
+                "broker": meta["broker"],
+                "target_year": int(f["target_year"]),
+                "annual_avg": _num(f.get("annual_avg")),
+                "range_low": _num(f.get("range_low")),
+                "range_high": _num(f.get("range_high")),
+                "range_kind": f.get("range_kind"),
+                "q1": _num(f.get("q1")),
+                "q2": _num(f.get("q2")),
+                "q3": _num(f.get("q3")),
+                "q4": _num(f.get("q4")),
+                "evidence": f["evidence"],
+                "naver_research_id": int(meta["naver_research_id"]),
+                "report_title": meta["report_title"],
+                "published_at": pub.isoformat() if isinstance(pub, date) else str(pub),
+                "pdf_url": meta.get("pdf_url"),
+                "model": meta["model"],
+            }
+        )
+    return rows

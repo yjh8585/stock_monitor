@@ -49,6 +49,11 @@ KIND_INDUSTRY = "industry"
 KIND_COMPANY = "company"
 KINDS = (KIND_INDUSTRY, KIND_COMPANY)
 
+# 경제분석 — 환율 전망 수집기(`collect_fx_forecast.py`)만 쓴다.
+# 🔴 KINDS 에 넣지 말 것: `collect_naver_research.py` 가 KINDS 로 순회해 휴머노이드 리서치 수집이 바뀐다.
+KIND_ECONOMY = "economy"
+_URL_KINDS = KINDS + (KIND_ECONOMY,)
+
 # 한 번에 받아 올 행 수. 실측에서 200 까지 그대로 돌려준다.
 # 🔴 키워드로 못 좁히니 전체를 훑어야 한다 — 작게 잡으면 요청 수만 늘어난다.
 PAGE_SIZE = 100
@@ -85,15 +90,15 @@ def list_url(kind: str, page: int = 1, page_size: int = PAGE_SIZE) -> str:
     🔴 키워드 인자가 없다 — 새 API 는 검색을 받지 않는다(위 모듈 설명 참조).
        옛 시그니처는 `list_url(kind, keyword, page)` 였다. 부르는 쪽을 함께 고칠 것.
     """
-    if kind not in KINDS:
-        raise ValueError(f"kind must be one of {KINDS}: {kind!r}")
+    if kind not in _URL_KINDS:
+        raise ValueError(f"kind must be one of {_URL_KINDS}: {kind!r}")
     return f"{API_BASE}/{kind}?page={page}&pageSize={page_size}"
 
 
 def read_url(kind: str, nid: int) -> str:
     """리포트 상세 API 주소."""
-    if kind not in KINDS:
-        raise ValueError(f"kind must be one of {KINDS}: {kind!r}")
+    if kind not in _URL_KINDS:
+        raise ValueError(f"kind must be one of {_URL_KINDS}: {kind!r}")
     return f"{API_BASE}/{kind}/{nid}"
 
 

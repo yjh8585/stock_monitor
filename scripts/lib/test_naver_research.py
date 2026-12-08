@@ -23,7 +23,9 @@ from lib.naver_research import (  # noqa: E402
     API_BASE,
     DELTA_MAX_GAP_DAYS,
     KIND_COMPANY,
+    KIND_ECONOMY,
     KIND_INDUSTRY,
+    KINDS,
     MIN_BODY_TEXT,
     delta_group_key,
     detail_body_text,
@@ -113,6 +115,15 @@ class TestUrl(unittest.TestCase):
             list_url("bogus")
         with self.assertRaises(ValueError):
             read_url("bogus", 1)
+
+    def test_economy_allowed_but_not_in_kinds(self):
+        """경제분석은 환율 전망 수집기만 쓴다 — URL 은 만들되 휴머노이드 수집 순회(KINDS)엔 안 들어간다."""
+        self.assertEqual(
+            list_url(KIND_ECONOMY, page=1, page_size=100),
+            f"{API_BASE}/economy?page=1&pageSize=100",
+        )
+        self.assertEqual(read_url(KIND_ECONOMY, 14062), f"{API_BASE}/economy/14062")
+        self.assertNotIn(KIND_ECONOMY, KINDS)
 
 
 class TestParseList(unittest.TestCase):
