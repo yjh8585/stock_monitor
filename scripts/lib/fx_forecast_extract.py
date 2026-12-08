@@ -100,6 +100,7 @@ PDF 추출 과정에서 띄어쓰기가 사라졌을 수 있다.
 - 연도별로 항목을 하나씩 만든다(예: 올해 연평균 전망과 내년 연평균 전망이 함께 있으면 2개).
 - 단기(주간·월간) 전망만 있고 연간·분기 전망이 없으면 항목을 만들지 않는다.
 - evidence = 숫자가 적힌 원문 문장을 **글자 그대로** 복사한다(띄어쓰기 없는 모양 그대로). 문장이 여러 개면 " | " 로 이어 붙인다. 요약·의역 금지.
+  - 표의 한 행을 근거로 쓸 때는 행 이름부터 마지막 칸까지 그 행 전체를 옮긴다. 칸을 건너뛰거나 일부만 고르지 않는다.
 - 원/달러 연간 전망이 없으면 {{"forecasts": []}}.
 
 출력은 JSON 하나만(설명·코드펜스 없이):
@@ -131,7 +132,10 @@ def parse_response(raw: str) -> list[dict] | None:
 
 
 def _norm(s: str) -> str:
-    return re.sub(r"[\s,]", "", s or "")
+    # 사용자 정의 영역(U+E000~U+F8FF)도 지운다 — PDF 글머리 기호가 글꼴 전용 문자(\uf09e 등)로
+    # 추출되는데 하이쿠는 이 기호를 옮기지 않는다(신한 13999 2027 근거가 이것 하나로 걸렸다).
+    # 숫자·한글은 이 영역에 없으니 근거의 수를 바꾼 문장은 여전히 걸린다.
+    return re.sub(r"[\s,\ue000-\uf8ff]", "", s or "")
 
 
 def _num(v: Any) -> float | None:
@@ -148,8 +152,10 @@ def _num(v: Any) -> float | None:
 
 
 def _evidence_numbers(evidence: str) -> set[float]:
-    flat = re.sub(r"\s", "", evidence or "")
-    return {float(t.replace(",", "")) for t in _NUM_TOKEN_RE.findall(flat)}
+    # 공백·줄바꿈은 수의 경계로 남긴다 — 표 한 행은 칸이 공백으로만 갈려 있어서, 먼저 지우면
+    # 「1,364.4 1,422.0」 이 「1,364.41,422.0」 으로 붙어 없는 수가 생기고 칸 값은 사라진다
+    # (2026-12-08 신한 14000·13948 · iM 13879 놓침).
+    return {float(t.replace(",", "")) for t in _NUM_TOKEN_RE.findall(evidence or "")}
 
 
 def validate_forecast(f: dict, published_at: date, source_text: str) -> tuple[bool, str]:

@@ -17,6 +17,7 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 
 from lib.fx_forecast_extract import (  # noqa: E402
+    build_prompt,
     build_rows,
     fill_range,
     front_text,
@@ -144,6 +145,149 @@ class TestValidate(unittest.TestCase):
     def test_no_numbers_fails(self):
         ok, _ = validate_forecast(_f(), PUB, SRC)
         self.assertFalse(ok)
+
+
+class TestTableRowEvidence(unittest.TestCase):
+    """근거가 표 한 행(칸이 공백·줄바꿈으로만 갈린 숫자 나열)일 때.
+
+    실물 = 2026-12-08 로컬 적재 덤프(하이쿠에 준 글 그대로). 공백을 먼저 지우고 숫자를 자르면
+    「1,364.41,422.0…」 처럼 이웃 칸이 붙어 「1,364.41」 같은 없는 수가 생기고 진짜 칸 값은 사라진다.
+    """
+
+    # 신한 14000 연간표(원/달러 평균 행) — 마지막 두 칸이 2026F·2027F
+    SHINHAN_SRC = (
+        "원/달러 \n(평균) \n 1,180.0   1,144.7   1,292.2   1,305.9   1,364.4   1,422.0   1,422.7   1,330.0  "
+    )
+    SHINHAN_EV = "원/달러 (평균) 1,180.0 1,144.7 1,292.2 1,305.9 1,364.4 1,422.0 1,422.7 1,330.0"
+    SHINHAN_PUB = date(2026, 11, 9)
+
+    # iM증권 13879 83쪽 전망표(칸마다 줄바꿈) + 80쪽 문장
+    IM_TABLE = (
+        "원/달러환율\n(평균,원)\n1501.9 \n1423.4 \n1335.0 \n1430.0 \n1280.0 \n1265.0 \n1275.0 \n1290.0 \n1280.0 "
+    )
+    IM_SENT = "– 27년달러-원환율밴드는1,200원~1,450원, 평균환율은1,280원전망"
+    IM_EV = (
+        "27년달러-원환율밴드는1,200원~1,450원, 평균환율은1,280원전망 | "
+        "원/달러환율(평균,원)1501.9 1423.4 1335.0 1430.0 1280.0 1265.0 1275.0 1290.0 1280.0"
+    )
+    IM_PUB = date(2026, 10, 6)
+
+    def test_shinhan_row_decimal_cell_passes(self):
+        ok, why = validate_forecast(
+            _f(target_year=2026, annual_avg=1422.7, evidence=self.SHINHAN_EV),
+            self.SHINHAN_PUB,
+            self.SHINHAN_SRC,
+        )
+        self.assertTrue(ok, why)
+
+    def test_shinhan_row_last_cell_passes(self):
+        ok, why = validate_forecast(
+            _f(target_year=2027, annual_avg=1330.0, evidence=self.SHINHAN_EV),
+            self.SHINHAN_PUB,
+            self.SHINHAN_SRC,
+        )
+        self.assertTrue(ok, why)
+
+    def test_im_table_and_sentence_pass(self):
+        ok, why = validate_forecast(
+            _f(
+                target_year=2027,
+                annual_avg=1280,
+                range_low=1200,
+                range_high=1450,
+                range_kind="stated",
+                q1=1280,
+                q2=1265,
+                q3=1275,
+                q4=1290,
+                evidence=self.IM_EV,
+            ),
+            self.IM_PUB,
+            self.IM_SENT + "\n" + self.IM_TABLE,
+        )
+        self.assertTrue(ok, why)
+
+    def test_row_still_rejects_number_not_in_row(self):
+        # 표 행에 없는 수(1,385)·칸 값과 소수부만 다른 수(1,422.5)는 여전히 걸려야 한다
+        for v in (1385, 1422.5):
+            ok, why = validate_forecast(
+                _f(target_year=2026, annual_avg=v, evidence=self.SHINHAN_EV),
+                self.SHINHAN_PUB,
+                self.SHINHAN_SRC,
+            )
+            self.assertFalse(ok, v)
+            self.assertIn("annual_avg", why)
+
+    def test_row_rejects_merged_neighbor_cells(self):
+        # 이웃 칸을 붙여 만든 가짜 수(1,364.41)가 통과하면 안 된다
+        ok, _ = validate_forecast(
+            _f(target_year=2026, annual_avg=1364.41, evidence=self.SHINHAN_EV),
+            self.SHINHAN_PUB,
+            self.SHINHAN_SRC,
+        )
+        self.assertFalse(ok)
+
+    def test_truncated_row_is_not_verbatim(self):
+        # 신한 13999 실물: 하이쿠가 앞 칸 4개를 빼고 옮긴 행 — 원문 그대로가 아니니 걸려야 맞다
+        truncated = "원/달러 (평균) 1,364.4 1,422.0 1,422.7 1,330.0"
+        ok, why = validate_forecast(
+            _f(target_year=2026, annual_avg=1422.7, evidence=truncated),
+            self.SHINHAN_PUB,
+            self.SHINHAN_SRC,
+        )
+        self.assertFalse(ok)
+        self.assertIn("evidence", why)
+
+
+class TestBulletGlyph(unittest.TestCase):
+    """PDF 글머리 기호가 글꼴 전용 문자(사용자 정의 영역 U+F09E)로 추출되는 경우.
+
+    실물 = 신한 13999(2026-11-09) 재처리 덤프. 하이쿠는 이 기호를 옮기지 않으므로
+    원문에서 이 기호가 두 문장 사이에 끼면 근거가 「원문에 없음」으로 걸렸다.
+    """
+
+    SRC = (
+        "원/달러 환율 \n1,300~1,420원 \n1,330원 \n \n\uf09e 1분기 성과급·법인세 관련 기업 환전과  \n"
+        "한국은행 금리 인상이 겹치며 1,300원  \n내외에서 원화 강세 정점  \n"
+        "\uf09e 하반기 한미 이익 모멘텀 역전에 미국으로 \n자금 이동, 연말 1,390원까지 반등 "
+    )
+    EV = (
+        "원/달러 환율 1,300~1,420원 1,330원 1분기 성과급·법인세 관련 기업 환전과 "
+        "한국은행 금리 인상이 겹치며 1,300원 내외에서 원화 강세 정점"
+    )
+    PUB = date(2026, 11, 9)
+
+    def test_bullet_glyph_dropped_by_model_passes(self):
+        ok, why = validate_forecast(
+            _f(
+                target_year=2027,
+                annual_avg=1330,
+                range_low=1300,
+                range_high=1420,
+                range_kind="stated",
+                evidence=self.EV,
+            ),
+            self.PUB,
+            self.SRC,
+        )
+        self.assertTrue(ok, why)
+
+    def test_bullet_glyph_does_not_hide_changed_number(self):
+        # 기호를 지워도 근거의 숫자를 바꾼 문장(1,330 → 1,350)은 여전히 원문에 없다
+        fake = self.EV.replace("1,330원", "1,350원")
+        ok, why = validate_forecast(
+            _f(target_year=2027, annual_avg=1350, evidence=fake), self.PUB, self.SRC
+        )
+        self.assertFalse(ok)
+        self.assertIn("evidence", why)
+
+
+class TestPrompt(unittest.TestCase):
+    def test_table_row_must_be_copied_whole(self):
+        # 13999 에서 하이쿠가 표 행의 앞 칸을 빼고 옮겨 근거 대조에 걸렸다 — 지시문에 못 박는다
+        p = build_prompt("본문", "제목", PUB)
+        self.assertIn("칸을 건너뛰거나 일부만 고르지 않는다", p)
+        self.assertIn("글자 그대로", p)  # 기존 규칙은 남아 있어야 한다
 
 
 class TestFillRange(unittest.TestCase):
