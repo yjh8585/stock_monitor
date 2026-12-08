@@ -85,7 +85,18 @@ DEFAULT_LOOKBACK_DAYS = 120
 MAX_ATTEMPTS = 3
 BLOCK_CODES = frozenset({401, 403, 429})
 PDF_HOST = "stock.pstatic.net"
-MODEL = os.environ.get("FX_FORECAST_MODEL") or latest_haiku()
+
+
+def resolve_model(env_value: str | None) -> str:
+    """환경변수로 모델을 바꿔도 하이쿠 계열만 받는다 — 비싼 모델이 주간 실행에 조용히 붙지 않게."""
+    if env_value and env_value.startswith("claude-haiku-"):
+        return env_value
+    if env_value:
+        logger.warning(f"FX_FORECAST_MODEL={env_value} 는 하이쿠가 아니라 무시 — 최신 하이쿠를 쓴다")
+    return latest_haiku()
+
+
+MODEL = resolve_model(os.environ.get("FX_FORECAST_MODEL"))
 
 EXIT_OK = 0
 EXIT_WRITE_FAILED = 2
@@ -134,6 +145,7 @@ def _today() -> date:
 
 
 def _ymd(text: str | None) -> date | None:
+    """상세 응답 writeDate 는 시간대 없는 "YYYY-MM-DD"(2026-12-08 실측) — 앞 10자만 읽는다."""
     try:
         return date.fromisoformat((text or "")[:10])
     except ValueError:
@@ -356,7 +368,26 @@ def main() -> int:
             try:
                 res = extract(ai, nid, list_row, args.dump)
             except Blocked as e:
+                # 우회하지 않고 멈추되, 그 리포트의 시도 횟수는 깎는다 — 영구 403 파일 하나가
+                # 매주 같은 자리에서 수집 전체를 멈추지 않게(MAX_ATTEMPTS 뒤엔 건너뛴다)
                 logger.error(f"차단 신호 — 즉시 중단: {e}")
+                if not args.dry_run:
+                    lr, prev = list_row or {}, scans.get(nid) or {}
+                    blocked = {
+                        "status": "error",
+                        "note": f"차단: {e}"[:300],
+                        "rows": [],
+                        "meta": {
+                            "naver_research_id": nid,
+                            "report_title": lr.get("title") or prev.get("title"),
+                            "broker": lr.get("broker") or prev.get("broker"),
+                            "published_at": lr.get("published_at") or prev.get("published_at"),
+                        },
+                    }
+                    try:
+                        write_result(w, blocked, scans.get(nid))
+                    except Exception as we:
+                        logger.error(f"{nid} 차단 기록 실패: {we}")
                 print(json.dumps({**summary, "blocked": str(e)}, ensure_ascii=False))
                 return EXIT_BLOCKED
             except Exception as e:  # 네트워크·PDF·API 실패 → error 로 남겨 다음에 다시
@@ -365,31 +396,33 @@ def main() -> int:
                     print(json.dumps({**summary, "ai_error": str(e)[:300]}, ensure_ascii=False))
                     return EXIT_INCOMPLETE
                 logger.warning(f"{nid} 실패: {e}")
+                # 목록 밖 error 를 다시 읽다 실패하면 list_row 가 없다 — 앞서 남긴 scans 메타를 그대로 쓴다
                 lr = list_row or {}
+                prev = scans.get(nid) or {}
                 res = {
                     "status": "error",
                     "note": str(e)[:300],
                     "rows": [],
                     "meta": {
                         "naver_research_id": nid,
-                        "report_title": lr.get("title"),
-                        "broker": lr.get("broker"),
-                        "published_at": lr.get("published_at"),
+                        "report_title": lr.get("title") or prev.get("title"),
+                        "broker": lr.get("broker") or prev.get("broker"),
+                        "published_at": lr.get("published_at") or prev.get("published_at"),
                     },
                 }
             summary["read"] += 1
-            if res["status"] == "found":
-                summary["found_rows"] += len(res["rows"])
-            else:
+            if res["status"] != "found":
                 summary[{"none": "none", "rejected": "rejected", "error": "errors"}[res["status"]]] += 1
             logger.info(f"{nid} {res['meta'].get('broker')} → {res['status']} {res['note'] or ''}")
-            if args.dry_run:
-                continue
-            try:
-                write_result(w, res, scans.get(nid))
-            except Exception as e:
-                logger.error(f"{nid} DB 쓰기 실패: {e}")
-                write_failed = True
+            if not args.dry_run:
+                try:
+                    write_result(w, res, scans.get(nid))
+                except Exception as e:
+                    logger.error(f"{nid} DB 쓰기 실패: {e}")
+                    write_failed = True
+                    continue
+            if res["status"] == "found":  # 쓰기가 성공한(또는 dry-run) 행만 센다
+                summary["found_rows"] += len(res["rows"])
 
     print(json.dumps(summary, ensure_ascii=False))
     if write_failed:

@@ -509,5 +509,17 @@ class PromptReviewTest(unittest.TestCase):
         self.assertNotIn('"target_year": 2027', p)
 
 
+
+class StatedEqualsQuarterlyTest(unittest.TestCase):
+    def test_stated_range_equal_to_quarter_min_max_is_quarterly(self):
+        # 오퍼스 m3 — 분기 최저~최고를 stated 로 내면 별표 없이 「기관이 밝힌 범위」 로 보였다
+        out = fill_range(_f(range_low=1330, range_high=1375, range_kind="stated", q1=1330, q3=1375, q4=1365))
+        self.assertEqual(out["range_kind"], "quarterly")
+
+    def test_real_stated_range_kept(self):
+        out = fill_range(_f(range_low=1300, range_high=1420, range_kind="stated", q1=1300, q2=1310, q3=1340, q4=1370))
+        self.assertEqual(out["range_kind"], "stated")
+
+
 if __name__ == "__main__":
     unittest.main()

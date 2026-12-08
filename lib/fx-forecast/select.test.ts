@@ -122,7 +122,7 @@ describe('isStale · summarize', () => {
       ],
       today
     );
-    expect(s).toEqual({ median: 1320, low: 1300, high: 1375, used: 3, stale: 1 });
+    expect(s).toEqual({ median: 1320, low: 1300, high: 1375, used: 3, withAvg: 3, stale: 1 });
   });
 
   it('빈 배열이면 전부 비어 있다', () => {
@@ -131,8 +131,20 @@ describe('isStale · summarize', () => {
       low: null,
       high: null,
       used: 0,
+      withAvg: 0,
       stale: 0,
     });
+  });
+
+  it('연평균 없는 줄은 used 에 들지만 중앙값 표본(withAvg)에는 안 든다', () => {
+    const s = summarize(
+      [
+        row({ broker: 'A', annualAvg: 1320 }),
+        row({ broker: 'B', annualAvg: null, rangeLow: 1300, rangeHigh: 1380, rangeKind: 'stated' }),
+      ],
+      today
+    );
+    expect([s.used, s.withAvg, s.median]).toEqual([2, 1, 1320]);
   });
 });
 

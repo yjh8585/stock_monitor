@@ -43,4 +43,13 @@ describe('FxForecastCard', () => {
     expect(html).toContain('1,250~1,400<');
     expect(html).not.toContain('1,250~1,400*');
   });
+
+  it('연평균 없는 기관이 있으면 중앙값 표본 수를 따로 적는다', () => {
+    const html = render([
+      base,
+      { ...base, broker: '신한투자증권', researchId: 14001, annualAvg: null, rangeKind: 'stated' },
+    ]);
+    expect(html).toContain('중앙값은 연평균 있는 1곳 기준');
+    expect(render([base])).not.toContain('중앙값은 연평균 있는');
+  });
 });

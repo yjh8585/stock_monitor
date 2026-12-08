@@ -57,7 +57,7 @@ _ROW = {
     "range_low": 1330, "range_high": 1375, "range_kind": "quarterly",
 }
 ROW_MUST_PASS = [_ROW]
-ROW_MUST_FAIL = [{**_ROW, "range_low": 1200, "range_high": 1600}]
+ROW_MUST_FAIL = [{**_ROW, "range_low": 1200, "range_high": 1600}, {**_ROW, "range_kind": "stated"}]
 
 
 def self_test() -> bool:
@@ -117,6 +117,11 @@ def check_rows(rows: list[dict]) -> list[str]:
             if len(qs) < 2 or lo is None or hi is None or (float(lo), float(hi)) != (min(qs), max(qs)):
                 bad.append(f"id={r['id']} {r['broker']} {r['target_year']} (#{r['naver_research_id']}): "
                            f"분기 범위 {lo}~{hi} ≠ 분기값 최저~최고")
+        if r.get("range_kind") == "stated" and r.get("range_low") is not None:  # 분기 최저~최고가 stated 로 둔갑
+            qs = [float(r[k]) for k in ("q1", "q2", "q3", "q4") if r.get(k) is not None]
+            if len(qs) >= 2 and (float(r["range_low"]), float(r["range_high"])) == (min(qs), max(qs)):
+                bad.append(f"id={r['id']} {r['broker']} {r['target_year']} (#{r['naver_research_id']}): "
+                           "stated 범위가 분기값 최저~최고와 같음")
         past = [k for k in past_quarter_keys(r["target_year"], pub) if r.get(k) is not None]
         if past:  # 발표일 전에 끝난 분기 = 실적이라 전망 칸·분기 범위에 들어오면 안 된다
             bad.append(f"id={r['id']} {r['broker']} {r['target_year']} (#{r['naver_research_id']}): 지난 분기 값 {past}")

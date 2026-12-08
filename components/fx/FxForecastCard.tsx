@@ -75,7 +75,9 @@ function YearTable({ rows, year, today }: { rows: FxForecastRow[]; year: number;
         </span>
         <span className="text-muted-foreground">
           {' '}
-          ({STALE_MONTHS}개월 이내 {s.used}곳{s.stale > 0 ? ` · 흐린 ${s.stale}곳 제외` : ''})
+          ({STALE_MONTHS}개월 이내 {s.used}곳
+          {s.withAvg < s.used ? ` · 중앙값은 연평균 있는 ${s.withAvg}곳 기준` : ''}
+          {s.stale > 0 ? ` · 흐린 ${s.stale}곳 제외` : ''})
         </span>
       </div>
       {hasQuarterly && (

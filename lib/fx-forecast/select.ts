@@ -54,7 +54,10 @@ export interface ForecastSummary {
   median: number | null;
   low: number | null;
   high: number | null;
+  /** 낡지 않은 줄 수(최저~최고 표본) */
   used: number;
+  /** 그중 연평균이 있는 줄 수(중앙값 표본) */
+  withAvg: number;
   stale: number;
 }
 
@@ -77,6 +80,7 @@ export function summarize(rows: FxForecastRow[], today: string): ForecastSummary
     low: lows.length ? Math.min(...lows) : null,
     high: highs.length ? Math.max(...highs) : null,
     used: fresh.length,
+    withAvg: avgs.length,
     stale: rows.length - fresh.length,
   };
 }

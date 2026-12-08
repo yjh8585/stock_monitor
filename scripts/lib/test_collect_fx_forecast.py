@@ -126,5 +126,57 @@ class ExtractFinalizeTest(unittest.TestCase):
         self.assertIn("중복", res["note"])
 
 
+
+class RereadFailureMetaTest(unittest.TestCase):
+    def test_failed_reread_keeps_previous_scan_meta(self):
+        # 오퍼스 m5 — 목록 밖 error 를 다시 읽다 실패하면 scans 의 제목·기관·발표일이 None 으로 덮였다
+        prev = {7: {"naver_research_id": 7, "result": "error", "attempts": 1, "title": "옛 제목",
+                    "broker": "하나증권", "published_at": "2026-11-01"}}
+        args = mock.Mock(since=None, ids=None, limit=None, dry_run=False, dump=None)
+        with mock.patch.object(col.argparse.ArgumentParser, "parse_args", return_value=args),              mock.patch.object(col, "get_client"),              mock.patch.object(col, "load_scans", return_value=prev),              mock.patch.object(col, "collect_list", return_value=([], False)),              mock.patch.object(col, "Anthropic"),              mock.patch.object(col, "extract", side_effect=RuntimeError("timeout")),              mock.patch.object(col, "write_result") as wr,              mock.patch.object(col, "WriteSession"):
+            col.main()
+        meta = wr.call_args[0][1]["meta"]
+        self.assertEqual((meta["report_title"], meta["broker"], meta["published_at"]),
+                         ("옛 제목", "하나증권", "2026-11-01"))
+
+
+
+class BlockedBookkeepingTest(unittest.TestCase):
+    def test_blocked_report_is_recorded_then_run_stops(self):
+        # 영구 403 PDF 하나가 매주 같은 자리에서 수집을 멈추지 않게 — 시도 횟수를 깎고 멈춘다(우회는 안 한다)
+        code, wr = _run_main(col.Blocked("HTTP 403 — PDF"))
+        self.assertEqual(code, col.EXIT_BLOCKED)
+        res = wr.call_args[0][1]
+        self.assertEqual((res["status"], res["meta"]["broker"]), ("error", "하나증권"))
+        self.assertIn("403", res["note"])
+
+
+class FoundRowsCountTest(unittest.TestCase):
+    def test_found_rows_not_counted_when_write_fails(self):
+        found = {"status": "found", "note": None, "meta": META, "rows": [{"target_year": 2027}]}
+        with mock.patch("builtins.print") as pr:
+            args = mock.Mock(since=None, ids=None, limit=None, dry_run=False, dump=None)
+            with mock.patch.object(col.argparse.ArgumentParser, "parse_args", return_value=args),                  mock.patch.object(col, "get_client"),                  mock.patch.object(col, "load_scans", return_value={}),                  mock.patch.object(col, "collect_list", return_value=([ROW], False)),                  mock.patch.object(col, "Anthropic"),                  mock.patch.object(col, "extract", return_value=found),                  mock.patch.object(col, "write_result", side_effect=RuntimeError("db down")),                  mock.patch.object(col, "WriteSession"):
+                code = col.main()
+        self.assertEqual(code, col.EXIT_WRITE_FAILED)
+        summary = col.json.loads(pr.call_args[0][0])
+        self.assertEqual(summary["found_rows"], 0)
+
+
+class ModelGuardTest(unittest.TestCase):
+    def test_non_haiku_env_falls_back(self):
+        with mock.patch.object(col, "latest_haiku", return_value="claude-haiku-x"):
+            self.assertEqual(col.resolve_model("claude-opus-5-5"), "claude-haiku-x")
+            self.assertEqual(col.resolve_model(None), "claude-haiku-x")
+            self.assertEqual(col.resolve_model("claude-haiku-4-5"), "claude-haiku-4-5")
+
+
+class WriteDateTest(unittest.TestCase):
+    def test_write_date_is_plain_ymd(self):
+        # 2026-12-08 실측: 상세 응답 writeDate = "2026-11-25" (시간대 없음) — 형식이 바뀌면 여기서 드러난다
+        self.assertEqual(col._ymd("2026-11-25"), date(2026, 11, 25))
+        self.assertIsNone(col._ymd("25.11.2026"))
+
+
 if __name__ == "__main__":
     unittest.main()

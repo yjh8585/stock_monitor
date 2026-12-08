@@ -335,11 +335,14 @@ def drop_past_quarters(f: dict, published_at: date) -> dict:
 def fill_range(f: dict) -> dict:
     """명시 범위가 없고 분기 평균이 2개 이상이면 그 최저~최고로 채운다(range_kind='quarterly' → 화면 별표)."""
     out = dict(f)
-    if _num(out.get("range_low")) is not None and _num(out.get("range_high")) is not None:
-        out["range_kind"] = "stated"
-        return out
     quarters = [_num(out.get(k)) for k in QUARTER_KEYS]
     quarters = [q for q in quarters if q is not None]
+    low, high = _num(out.get("range_low")), _num(out.get("range_high"))
+    if low is not None and high is not None:
+        # 양 끝이 분기값 최저·최고와 똑같으면 기관이 밝힌 범위가 아니라 분기 범위다(하이쿠가 stated 로 낸다)
+        same = len(quarters) >= 2 and (low, high) == (min(quarters), max(quarters))
+        out["range_kind"] = "quarterly" if same else "stated"
+        return out
     if len(quarters) >= 2:
         out["range_low"] = min(quarters)
         out["range_high"] = max(quarters)

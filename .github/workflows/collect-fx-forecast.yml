@@ -3,6 +3,8 @@ name: 원/달러 전망 수집 (주간)
 # 네이버 리서치 「경제분석」 → 하이쿠 추출 → 근거 대조 → fx_forecasts (/etc/fx 전망 카드)
 # 계획 = docs/plans/2026-12-08-fx-forecast_최초지시.md · 사용자 승인 2026-12-08(API 요금을 알고 고른 방식)
 # 종료 코드: 2 DB 쓰기 실패 · 3 목록 구조 변경 · 4 네이버 차단 신호(401·403·429 — 재시도·우회하지 말 것)
+#          · 5 일부만 처리(읽은 리포트 전부 실패 · 목록 잘림 · 하이쿠 키/크레딧 — 키부터 볼 것)
+# 수집 뒤 검사기(verify_fx_forecast.py)가 적재된 전 행을 다시 대조한다 — 위반이면 이 실행이 빨갛게 뜬다.
 
 on:
   schedule:
@@ -38,3 +40,10 @@ jobs:
           NEXT_REVALIDATE_URL: ${{ secrets.NEXT_REVALIDATE_URL }}
           NEXT_REVALIDATE_SECRET: ${{ secrets.NEXT_REVALIDATE_SECRET }}
           ANTHROPIC_API_KEY: ${{ secrets.ANTHROPIC_API_KEY }}
+
+      - name: 적재 행 검사(근거·범위·지난 분기)
+        if: ${{ !cancelled() }}
+        run: python verify_fx_forecast.py
+        env:
+          SUPABASE_URL: ${{ secrets.SUPABASE_URL }}
+          SUPABASE_SERVICE_ROLE_KEY: ${{ secrets.SUPABASE_SERVICE_ROLE_KEY }}
