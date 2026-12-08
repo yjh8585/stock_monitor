@@ -528,6 +528,18 @@ MarkLines 중국 전용 엑셀 3종을 그대로 담는다(전 세계 생산 `oe
 
 | base | quote | rate | updated_at |
 
+#### `fx_forecasts` — 기관별 원/달러 연간 전망 (2026-12-08 · `20261208000001`)
+
+| pair(USDKRW) | broker | target*year | annual_avg | range_low | range_high | range_kind(stated·quarterly) | q1~q4 | evidence | naver_research_id | report_title | published_at | pdf_url | model |  
+UNIQUE (naver_research_id, pair, target_year) · 인덱스 (pair, target_year, published_at DESC)  
+RLS: anon·authenticated SELECT 만(공개 리포트 숫자) · 쓰기 권한 회수(`20261208000002`).  
+수집(`collect_fx_forecast.py`): 네이버 리서치 「경제분석」 PDF → 하이쿠 추출 → **근거 문장이 PDF 원문에 있고 숫자가 근거와 일치할 때만** 적재. 화면(`/etc/fx` 카드)이 기관별 최신 1줄을 고른다. 계획 = `docs/plans/2026-12-08-fx-forecast*최초지시.md`.
+
+#### `fx_forecast_scans` — 위 수집기가 읽은 리포트 기록
+
+| naver_research_id(PK) | title | broker | published_at | result(found·none·rejected·error) | note | attempts | scanned_at |  
+RLS 정책 없음 + 표 권한 전부 회수 = service_role 전용. `error` 는 다음 실행에서 다시 읽는다(attempts < 3).
+
 #### `market_series` (23행) — 시계열 메타
 
 | series_code | label | unit | source | yf_symbol | fred_symbol | category | sort_order |

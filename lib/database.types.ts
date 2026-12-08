@@ -1531,6 +1531,105 @@ export type Database = {
           },
         ];
       };
+      fx_forecast_scans: {
+        Row: {
+          attempts: number;
+          broker: string | null;
+          naver_research_id: number;
+          note: string | null;
+          published_at: string | null;
+          result: string;
+          scanned_at: string;
+          title: string | null;
+        };
+        Insert: {
+          attempts?: number;
+          broker?: string | null;
+          naver_research_id: number;
+          note?: string | null;
+          published_at?: string | null;
+          result: string;
+          scanned_at?: string;
+          title?: string | null;
+        };
+        Update: {
+          attempts?: number;
+          broker?: string | null;
+          naver_research_id?: number;
+          note?: string | null;
+          published_at?: string | null;
+          result?: string;
+          scanned_at?: string;
+          title?: string | null;
+        };
+        Relationships: [];
+      };
+      fx_forecasts: {
+        Row: {
+          annual_avg: number | null;
+          broker: string;
+          created_at: string;
+          evidence: string;
+          id: number;
+          model: string;
+          naver_research_id: number;
+          pair: string;
+          pdf_url: string | null;
+          published_at: string;
+          q1: number | null;
+          q2: number | null;
+          q3: number | null;
+          q4: number | null;
+          range_high: number | null;
+          range_kind: string | null;
+          range_low: number | null;
+          report_title: string;
+          target_year: number;
+        };
+        Insert: {
+          annual_avg?: number | null;
+          broker: string;
+          created_at?: string;
+          evidence: string;
+          id?: number;
+          model: string;
+          naver_research_id: number;
+          pair?: string;
+          pdf_url?: string | null;
+          published_at: string;
+          q1?: number | null;
+          q2?: number | null;
+          q3?: number | null;
+          q4?: number | null;
+          range_high?: number | null;
+          range_kind?: string | null;
+          range_low?: number | null;
+          report_title: string;
+          target_year: number;
+        };
+        Update: {
+          annual_avg?: number | null;
+          broker?: string;
+          created_at?: string;
+          evidence?: string;
+          id?: number;
+          model?: string;
+          naver_research_id?: number;
+          pair?: string;
+          pdf_url?: string | null;
+          published_at?: string;
+          q1?: number | null;
+          q2?: number | null;
+          q3?: number | null;
+          q4?: number | null;
+          range_high?: number | null;
+          range_kind?: string | null;
+          range_low?: number | null;
+          report_title?: string;
+          target_year?: number;
+        };
+        Relationships: [];
+      };
       hyundai_export_regions: {
         Row: {
           collected_at: string;
