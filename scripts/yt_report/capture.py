@@ -9,6 +9,12 @@ usage: python capture.py                 # 기본(창 ±6초/40초, 오프셋 5�
        python capture.py --only v6_manheim_correlation,v4_baden_factory_map
        python capture.py --exact         # 정답지 경로 — timecode 그 시각 한 장(<slug>_00.jpg)
 
+보고서 밖(회사 조사·PPT 덱)에서 장면 한 장만 뽑을 때 — 빈 폴더에 shots.json 을 두고 그 폴더를 YT_RUN_DIR 로:
+       shots.json 예: [{"slug": "s1", "id": "qhF-QTddCAw", "timecode": "05:00"}]
+       Bash        : YT_RUN_DIR=<빈 폴더> python capture.py --exact
+       PowerShell  : $env:YT_RUN_DIR = "<빈 폴더>"; python capture.py --exact
+       → <빈 폴더>/frames/s1_00.jpg (덱은 `1.참고/` 로 옮긴다 · 영상은 video/ 에 남으니 끝나면 폴더째 지운다)
+
 --exact(2026-10-27 stock_monitor 에서 시작 · 2026-11-18 agents 로 옮김)는 timecode 를 접촉 시트 정답지(scan.py)와
 미리보기(grab.py)로 «눈으로 확인한» 시각으로 적었을 때 쓴다. 자막 추정 시각은 적중 29~40%라 창을 훑어야 하지만
 정답지 시각은 이미 화면을 본 값이라 창이 필요 없다.
@@ -28,6 +34,16 @@ usage: python capture.py                 # 기본(창 ±6초/40초, 오프셋 5�
    받기 경로는 그대로다. 크기 실측 = 48분 영상 137번 88MB(480p 22MB) — 정지 화면이 많아 작다.
    몽타주·정착검사·접촉시트는 전부 비율로 줄여 쓰므로(`scale=…:-1`) 따로 고칠 곳이 없다.
 
+🔴 2026-12-10: 해상도는 1080p 그대로, **같은 해상도 안에서 비트레이트가 가장 높은 형식**을 받는다(사용자 지시
+   「정해진 해상도에서 비트레이트 올리는 식으로」 · agents 계획 `2026-12-10-보고서캡처해상도_최초지시.md` T1).
+   137번(avc1)은 비트레이트가 낮다 — 실측 109~372k 대 같은 1080p vp9(248번) 390~648k. 같은 장면 프레임의
+   선명도(라플라시안 분산)가 +27~29%. `-S res:1080,vbr` = **짧은 변** 1080 이하 중 가장 큰 해상도 «우선», 같으면 vbr 큰 것
+   (거르기가 아니라 순서다 — 1080 이하가 없으면 그보다 큰 것 중 가장 작은 것). `[height<=1080]` 로 거르면 세로 영상(쇼츠)은
+   긴 변이 높이라 608×1080 으로 떨어진다(실측 6OaNijVeeE4 · 옛 137번은 1080×1920 · 최종 검토 지적). 대체 경로도 `bv*`·`b` 라
+   같은 정렬을 따른다(720 으로 낮추면 대체 경로도 720). 첫 선택지만 https 로 묶어 m3u8(HLS)을 피한다.
+   vp9 는 webm 으로 오지만 파일명은 `<id>.mp4` 그대로 둔다 — 소비처(capture·scan·grab·settle)는 전부 ffmpeg 로 열고
+   ffmpeg 는 내용을 본다(실측 확인). 용량 실측(1080p vp9) = 14분 42MB · 30분 146MB · 52분 242MB(옛 137번의 약 1.8배).
+
 🔴 두 레포(agents·stock_monitor) 공통 파일 — 바이트 단위로 같게 유지(레포 고유 값은 `_repo.py` · `_common.py` 머리말).
 """
 from __future__ import annotations
@@ -45,17 +61,22 @@ NARROW = dict(before=6, offsets=(4, 12, 20, 28, 36))
 WIDE = dict(before=12, offsets=(5, 14, 23, 32, 41, 50))
 # 🔴 오프셋 0 은 정각 전용이다 — NARROW·WIDE 에 0 을 넣으면 조립 단계(finalize)가 정각으로 오인할 수 있다
 EXACT = dict(before=0, offsets=(0,))
-FORMAT = "137/136/135/best[height<=1080]"
+FORMAT = "bv*[protocol=https]/bv*/b"
+FORMAT_SORT = "res:1080,vbr"  # 짧은 변 1080 이하 중 가장 큰 해상도, 같으면 비트레이트 큰 것(2026-12-10)
+# 🔧 화질↔용량 조절(2026-12-10 사용자 요청 「용량이 너무 늘어나면 약간 화질을 낮추려고」):
+#    받는 영상 — 해상도를 낮추려면 FORMAT_SORT 의 1080 → 720(실측 52분 영상 242MB → 123MB) ·
+#                같은 해상도에서 비트레이트만 낮추려면 "res:1080,+vbr"(«작은» 것)
+#    뽑는 프레임 — 아래 ffmpeg `-q:v 2`(2=고화질 · 숫자가 클수록 작고 흐리다 · 3~5 권장 범위)
 
 
 def ensure_video(vid: str, vdir) -> str | None:
-    """영상을 1080p로 한 번만 받아 경로를 돌려준다(이미 있으면 재사용 · 없으면 720p·480p 순으로 내린다)."""
+    """영상을 짧은 변 1080p로 한 번만 받아 경로를 돌려준다(이미 있으면 재사용 · 1080 이하가 없으면 정렬 순서대로)."""
     dst = vdir / f"{vid}.mp4"
     if dst.exists():
         return str(dst)
     subprocess.run(
         [*ytdlp_cmd(), "--quiet", "--no-warnings", "--no-part",
-         "-f", FORMAT, "-o", str(dst), f"https://www.youtube.com/watch?v={vid}"],
+         "-f", FORMAT, "-S", FORMAT_SORT, "-o", str(dst), f"https://www.youtube.com/watch?v={vid}"],
         check=False, creationflags=NO_WINDOW,
     )
     time.sleep(1.0)  # 429 회피

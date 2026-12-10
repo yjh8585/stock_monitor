@@ -119,6 +119,11 @@
 `scripts/lib/pdf_figures.py` 는 **쪽당 이미지 밀도**로 본문 도판을 가른다. 총 길이로 재면 오판하고,
 재무제표 부록은 건너뛴다. 이 판정을 바꾸지 말 것.
 
+**해상도(2026-12-10 사용자 지시 「앞으로 해상도를 더 높이라」)**: 게시용 그림(`extract_figures`)은 `FIGURE_DPI = 300` ·
+긴 변 상한 `FIGURE_MAX_SIDE = 2400`px, AI 판독용 쪽 렌더(`render_pages`·`customer_doc_pages`)는 `RENDER_ZOOM = 2.0`(≈144dpi ·
+토큰 때문에 그대로). 실측(최근 리포트 4편): 그림 합계 3.0배(편당 평균 약 0.8MB → 2.3MB · 하루 약 1.2편이라 저장소 증가는 월 약 +55MB).
+🔧 용량이 너무 크면 `FIGURE_DPI` 를 250·200 으로, 또는 `FIGURE_MAX_SIDE` 를 1800 으로 낮춘다(같은 파일 상수 두 개만).
+
 ### 3-D. 캡션이 그림에 없는 것을 약속하지 않게
 
 유튜브 경로와 **같은 규칙**이다([`report-from-youtube.md`](./report-from-youtube.md) §2-B).
@@ -136,10 +141,11 @@ ABB 백서(2026-09-11 실측)는 PDF 20쪽인데 **본문은 37쪽**이었다. �
 
 ```python
 clip = fitz.Rect(r.x0 + r.width*0.51, r.y0 + r.height*0.06, r.x1, r.y0 + r.height*0.74)
-pix = pg.get_pixmap(dpi=200, clip=clip)
+pix = pg.get_pixmap(dpi=300, clip=clip)
 ```
 
-- 도해·표는 **200dpi 면 화면에서 충분**하다(파일 100~500KB). 사진은 더 커진다.
+- 도해·표는 **300dpi**(2026-12-10 200 → 300 · 자동 경로 `FIGURE_DPI` 와 같게). 긴 변이 2400px 를 넘으면 dpi 를 낮춰
+  `2400 × 72 ÷ 긴 변(pt)` 로 맞춘다(`pdf_figures.figure_zoom()` 과 같은 규칙 · 200dpi 때 파일 100~500KB → 약 2~3배). 사진은 더 커진다.
 - 🔴 **자른 뒤 반드시 `Read` 로 열어 볼 것.** 머리글·쪽번호가 걸려 들어오는 일이 흔하고
   (실측 1건), 캡션에 「무엇이 보인다」고 쓰려면 어차피 봐야 한다(§3-D).
 - 쪽 번호는 **PDF 쪽**과 **문서 쪽**이 다르다. 부록의 그림 목록은 «문서 쪽» 기준이므로

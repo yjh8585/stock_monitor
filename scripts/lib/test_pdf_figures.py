@@ -2,6 +2,9 @@
 
 from lib.pdf_figures import (
     BACKGROUND_AREA_RATIO,
+    FIGURE_DPI,
+    FIGURE_MAX_SIDE,
+    figure_zoom,
     clean_caption,
     clip_to_page,
     cluster_rects,
@@ -230,3 +233,73 @@ class TestIsImageBody:
     def test_경계값(self):
         assert is_image_body(400, 1) is False  # 정확히 400자/쪽은 정상으로 본다
         assert is_image_body(399, 1) is True
+
+
+class TestFigureZoom:
+    """게시용 그림 배율 — 300dpi, 단 긴 변 상한(2026-12-10 · agents 계획 2026-12-10-보고서캡처해상도 T3)."""
+
+    def test_작은_그림은_300dpi(self):
+        # A4 반 폭 차트(280×200pt) → 300/72 배 = 긴 변 약 1167px
+        z = figure_zoom((50.0, 100.0, 330.0, 300.0))
+        assert z == FIGURE_DPI / 72
+        assert round(280 * z) == 1167
+
+    def test_세로로_긴_그림도_상한에_걸린다(self):
+        # 300×600pt → 300dpi 면 2500px 라 상한 2400 으로 줄인다
+        z = figure_zoom((0.0, 0.0, 300.0, 600.0))
+        assert round(600 * z) == FIGURE_MAX_SIDE
+
+    def test_상한_경계(self):
+        side = FIGURE_MAX_SIDE * 72 / FIGURE_DPI  # 576pt — 여기까지는 300dpi 그대로
+        assert figure_zoom((0.0, 0.0, side, 10.0)) == FIGURE_DPI / 72
+        assert figure_zoom((0.0, 0.0, side + 1, 10.0)) < FIGURE_DPI / 72
+
+    def test_판독용_배율은_그대로다(self):
+        # 🔴 AI 판독용(render_pages·customer_doc_pages)은 토큰 때문에 144dpi 유지
+        from lib.pdf_figures import RENDER_ZOOM
+        assert RENDER_ZOOM == 2.0
+
+
+class TestRenderWiring:
+    """실제 렌더 경로가 배율을 쓰는지 — 합성 PDF 로 PNG 픽셀을 잰다(fitz 가 있을 때만).
+
+    배율 함수만 시험하면 extract_figures 가 옛 RENDER_ZOOM 으로 되돌아가도 통과한다(2026-12-10 최종 검토 지적).
+    """
+
+    @staticmethod
+    def _pdf_with_chart() -> bytes:
+        import pytest
+
+        fitz = pytest.importorskip("fitz")
+        doc = fitz.open()
+        page = doc.new_page()  # A4 595×842pt
+        page.insert_textbox(
+            fitz.Rect(40, 40, 560, 120), "Quarterly revenue grew across regions. " * 6, fontsize=9
+        )
+        page.draw_rect(fitz.Rect(100, 200, 380, 400), color=(0, 0, 0))  # 280×200pt 틀
+        for i, h in enumerate((60, 120, 90, 150)):
+            page.draw_rect(fitz.Rect(120 + i * 60, 400 - h, 160 + i * 60, 400), fill=(0.2, 0.4, 0.8))
+        pdf = doc.tobytes()
+        doc.close()
+        return pdf
+
+    def test_게시용_그림은_300dpi로_렌더된다(self):
+        import fitz
+
+        from lib.pdf_figures import extract_figures
+
+        figs = extract_figures(self._pdf_with_chart())
+        assert len(figs) == 1
+        f = figs[0]
+        w_pt = f.rect[2] - f.rect[0]
+        pix = fitz.Pixmap(f.png)
+        assert abs(pix.width - w_pt * FIGURE_DPI / 72) <= 2  # 옛 2.0배면 절반 남짓이라 여기서 걸린다
+
+    def test_판독용_페이지는_144dpi로_렌더된다(self):
+        import fitz
+
+        from lib.pdf_figures import render_pages
+
+        pages = render_pages(self._pdf_with_chart())
+        assert len(pages) == 1
+        assert abs(fitz.Pixmap(pages[0][1]).width - 595 * 2.0) <= 2

@@ -61,8 +61,16 @@ MAX_FIGURES_PER_PAGE = 4
 #: 전부 싣는 것이 아니므로 넉넉하게 둔다.
 MAX_FIGURES_PER_REPORT = 14
 
-#: 잘라낸 그림을 렌더할 배율. 2배면 A4 반 폭 차트가 대략 800px 가 된다.
+#: 🔴 AI 판독용 렌더 배율(≈144dpi) — `render_pages`·`customer_doc_pages` 가 쓴다. 올리면 판독 토큰이 는다
+#:    (`collect_customer_segments._IMG_TOKENS` 기준). 게시용 그림은 아래 FIGURE_* 를 쓴다(2026-12-10 갈랐다).
 RENDER_ZOOM = 2.0
+
+#: 게시용 그림(`extract_figures` → Storage 업로드) 해상도. 2026-12-10 144dpi → 300dpi(사용자 지시 「앞으로 해상도를
+#: 더 높이라」 · 목표 = 인쇄 수준 · agents 계획 `2026-12-10-보고서캡처해상도_최초지시.md` T3).
+#: 🔧 용량이 너무 크면(사용자 요청 「약간 화질을 낮추려고」): FIGURE_DPI 300 → 250·200 · 또는 FIGURE_MAX_SIDE 2400 → 1800.
+FIGURE_DPI = 300
+#: 긴 변 상한(px) — 용량이 무한정 늘지 않게(「너무 용량이 커지는 것은 원치 않으니」). 긴 변 576pt 넘는 그림에 걸린다.
+FIGURE_MAX_SIDE = 2400
 
 #: 그림에 걸친 글자 덩어리를 품을 때 한 변당 최대로 넓히는 거리.
 #: 축 라벨·파이 조각 라벨을 살리되 본문 문단까지 삼키지 않는 선.
@@ -141,6 +149,15 @@ def rect_area(r: Rect) -> float:
 
 def union_rect(a: Rect, b: Rect) -> Rect:
     return (min(a[0], b[0]), min(a[1], b[1]), max(a[2], b[2]), max(a[3], b[3]))
+
+
+def figure_zoom(r: Rect) -> float:
+    """게시용 그림 렌더 배율 — FIGURE_DPI 로, 단 긴 변이 FIGURE_MAX_SIDE(px)를 넘지 않게."""
+    zoom = FIGURE_DPI / 72
+    side = max(rect_width(r), rect_height(r))
+    if side * zoom > FIGURE_MAX_SIDE:
+        zoom = FIGURE_MAX_SIDE / side
+    return zoom
 
 
 def rects_near(a: Rect, b: Rect, gap: float) -> bool:
@@ -390,7 +407,6 @@ def extract_figures(
 
     figures: list[Figure] = []
     with fitz.open(stream=pdf_bytes, filetype="pdf") as doc:
-        matrix = fitz.Matrix(RENDER_ZOOM, RENDER_ZOOM)
         for page_no, page in enumerate(doc, start=1):
             if len(figures) >= max_figures:
                 break
@@ -407,8 +423,9 @@ def extract_figures(
                     break
                 rect = expand_to_text_blocks(rect, blocks, pw, ph)
                 clip = fitz.Rect(*rect)
+                zoom = figure_zoom(rect)  # 글자 덩어리까지 넓힌 «최종» 영역 기준
                 try:
-                    png = page.get_pixmap(matrix=matrix, clip=clip).tobytes("png")
+                    png = page.get_pixmap(matrix=fitz.Matrix(zoom, zoom), clip=clip).tobytes("png")
                 except Exception:
                     continue
                 figures.append(

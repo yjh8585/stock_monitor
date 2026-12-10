@@ -186,8 +186,12 @@ def write_article(client: Anthropic, model: str, meta: dict, transcript: str) ->
 
 
 def capture_frames(vid: str, frames: list[dict], run: Path, ffbin: str, ff: str) -> dict[str, list[str]]:
-    """영상을 480p로 한 번 받아 두고 각 slug 지점의 후보 프레임 추출. 실패는 조용히 스킵(베스트에포트).
+    """영상을 720p로 한 번 받아 두고 각 slug 지점의 후보 프레임 추출. 실패는 조용히 스킵(베스트에포트).
 
+    🔴 2026-12-10: 480p → 720p·같은 해상도면 비트레이트 최대(사용자 선택 · agents 계획
+       `2026-12-10-보고서캡처해상도_최초지시.md`). 480p 는 웹 본문 1120px 에서 2배 넘게 늘어나 글자가 뭉갰다.
+       `res:720` = 짧은 변 기준이라 세로 영상도 720 으로 받는다(형식 규칙 = `scripts/yt_report/capture.py` 머리말).
+       🔧 용량이 크면 `res:720` → `res:480` · 더 선명하게는 `res:1080`(수동 경로와 같음).
     🔴 2026-08-25: 구간 다운로드(`--download-sections`)를 버렸다. 유튜브가 통합 포맷 18을 내리면서
        android_vr 클라이언트 URL만 남았고 ffmpeg가 그 URL에서 403을 받아 **프레임이 한 장도 안 나온다**.
        베스트에포트라 오류 없이 텍스트 글로 남아 알아채기 어렵다. 처방·경위 = report.md §7-4.
@@ -197,7 +201,7 @@ def capture_frames(vid: str, frames: list[dict], run: Path, ffbin: str, ff: str)
     src = out / f"{vid}.mp4"
     if not src.exists():
         ytdlp(["--quiet", "--no-part", "--ffmpeg-location", ffbin,
-               "-f", "135/134/best[height<=480]", "-o", str(src),
+               "-f", "bv*[protocol=https]/bv*/b", "-S", "res:720,vbr", "-o", str(src),
                f"https://www.youtube.com/watch?v={vid}"])
         time.sleep(1.0)
     if not src.exists():
