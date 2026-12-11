@@ -237,6 +237,9 @@ def run_company(client, session, ticker: str, doc_ids: list[int], since_days: in
         print(f'문서 {doc_id} · 받기 실패({type(e).__name__})')
         continue
       parsed = breakdown.parse(ticker, doc, content)
+      if parsed is breakdown.STAMP_ONLY:   # 코드 몫인데 읽을 표가 없다(스텔란티스 EDGAR·표 없는 발표자료) — 표식만
+        errors += not _store(ws, doc, ticker, content, summ, [], totals, now, ' · 대상 아님')
+        continue
       if parsed is None and doc_id in code_only:
         skipped['code_only_no_table'] += 1   # 요약 재료가 없어 API 로 넘길 쪽을 모른다 — 표 없는 보도자료
         continue

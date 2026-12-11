@@ -326,5 +326,28 @@ class SaveTest(unittest.TestCase):
     self.assertEqual(marks, [None])
 
 
+class CollectorStampOnlyTest(unittest.TestCase):
+  """2026-12-11 — 파서가 STAMP_ONLY(코드 몫인데 읽을 표가 없다)를 내면 행 0개로 표식만 찍는다(API·경고 없음)."""
+
+  def test_stamp_only_stores_empty(self):
+    from unittest import mock
+
+    import collect_customer_breakdown as ccb
+    from customer_parsers import breakdown
+    client = mock.MagicMock()
+    client.table.return_value.select.return_value.eq.return_value.execute.return_value.data = [{'id': 'cid'}]
+    doc = {'id': 5, 'company_id': 'cid', 'doc_type': 'earnings_release', 'form': '6-K', 'published_at': '2026-10-28'}
+    content = Content(text='x', tables=[], raw=b'')
+    with mock.patch.object(ccb, 'load_targets', return_value=([5], set())), \
+         mock.patch.object(ccb, '_fetch', return_value=(doc, 'STLA', content, {'c_materials': [1]})), \
+         mock.patch.object(breakdown, 'parse', return_value=breakdown.STAMP_ONLY), \
+         mock.patch.object(ccb, '_store', return_value=True) as store:
+      code = ccb.run_company(client, None, 'STLA', [], 365, dry_run=True)
+    self.assertEqual(code, 0)
+    args = store.call_args[0]
+    self.assertEqual((args[1]['id'], args[5]), (5, []))
+    self.assertIn('대상 아님', args[8])
+
+
 if __name__ == '__main__':
   unittest.main()

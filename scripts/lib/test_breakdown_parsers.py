@@ -40,19 +40,92 @@ STLA_Q3 = '\n'.join([
   'driven by new product. EU30 market share was 14.8%, down 60 bps year-over-year or 15.6% including Leapmotor (7) , '
   'down 10 bps. Despite a market share decrease, Stellantis maintained its regional leadership with an 18.6% market share.',
 ])
-# 연간판(문서 250) — 기간 머리가 '2025' · 'H2 2025' · 마세라티 칸 소수
-STLA_FY = '\n'.join([
-  'NORTH AMERICA | ENLARGED EUROPE',
-  '€ million, except as otherwise stated | 2025 | 2024 | Change | € million, except as otherwise stated | 2025 | 2024 | Change',
-  'Shipments (000s) | 1,472 | 1,432 | +40 | Shipments (000s) | 2,490 | 2,576 | (86)',
-  'CHINA AND INDIA & ASIA PACIFIC | MASERATI',
-  '€ million, except as otherwise stated | 2025 | 2024 | Change | € million, except as otherwise stated | 2025 | 2024 | Change',
-  'Combined shipments (1) (000s) | 61 | 61 | - | Shipments (000s) | 7.9 | 11.3 | (3.4)',
-  'MIDDLE EAST & AFRICA | SOUTH AMERICA',
-  '€ million, except as otherwise stated | H2 2025 | H2 2024 | Change | € million, except as otherwise stated | H2 2025 | H2 2024 | Change',
-  'Combined shipments (1) | 291 | 261 | +30 | Shipments (000s) | 529 | 518 | +11',
-  'Consolidated shipments | 228 | 209 | +19',
-])
+# 스텔란티스 IR 팩트시트(2026-12-11 실물 · pymupdf 쪽 글자층 줄을 「~」로 이어 둔 것) — Q3 2026 판 2쪽(출하 표 + 재고 표 +
+# 재작성 대조표 «As reported / Adjustments / As adjusted» — 같은 블록 이름이 한 번 더 나온다) · 가장 옛 판(H1 2024) 2쪽 ·
+# 발표자료 Q3 2026 23쪽 「KEY COMMERCIAL METRICS」
+STLA_FS_Q3_2026 = (
+    "FY '22~H1 '23~H2 '23~FY '23~H1 '24~H2 '24~FY '24~as reported~FY '24~as adjusted(2)~Q1 '25~Q2 '25~H1 '25~Q3 "
+    "'25~Q4 '25~H2 '25~FY '25~Q1 '26~Q2 '26~H1 '26~Q3 '26~Combined Shipments - incl. JVs  (000 units)(1)~6,003~3,32"
+    '7~3,066~6,393~2,931~2,595~5,526~5,526~1,233~1,457~2,690~1,334~1,549~2,883~5,573~1,365~1,603~2,968~1,308~North '
+    'America~1,861~1,023~880~1,903~838~594~1,432~1,436~325~323~648~404~422~826~1,474~379~445~824~357~Enlarged Europ'
+    'e~2,626~1,478~1,336~2,814~1,387~1,189~2,576~2,580~568~723~1,291~534~667~1,201~2,492~637~762~1,399~588~Middle '
+    'East & Africa~426~301~315~616~273~261~534~535~116~135~251~128~164~292~543~115~128~243~95~South '
+    'America~859~420~459~879~394~518~912~912~211~260~471~252~277~529~1,000~219~253~472~251~Asia Pacific~205~90~64~1'
+    '54~32~29~61~64~13~16~29~16~19~35~64~15~16~31~16~Maserati~25.9~15.3~11.3~26.6~6.5~4.8~11.3~0.0~0.0~0.0~0.0~0.0~'
+    '0.0~0.0~0.0~0.0~0.0~0.0~0.0~Consolidated Shipments - excl. JVs (000 units)(1)~5,782~3,202~2,966~6,168~2,872~2,'
+    '543~5,415~5,415~1,217~1,447~2,664~1,300~1,520~2,820~5,484~1,361~1,597~2,958~1,286~North '
+    'America~1,861~1,023~880~1,903~838~594~1,432~1,436~325~323~648~404~422~826~1,474~379~445~824~357~Enlarged Europ'
+    'e~2,626~1,478~1,336~2,814~1,387~1,189~2,576~2,580~568~723~1,291~534~667~1,201~2,492~637~762~1,399~588~Middle '
+    'East & Africa~283~208~235~443~214~209~423~424~100~125~225~95~134~229~454~111~121~232~75~South '
+    'America~859~420~459~879~394~518~912~912~211~260~471~252~277~529~1,000~219~253~472~251~China and India & Asia P'
+    'acific~127~58~44~102~32~29~61~64~13~16~29~16~19~35~64~15~16~31~15~Maserati~25.9~15.3~11.3~26.6~6.5~4.8~11.3~0.'
+    "0~0.0~0.0~0.0~0.0~0.0~0.0~0.0~0.0~0.0~0.0~0.0~March '25~June '25~Sept. '25~Dec. '25~March '26~June '26~Sept. "
+    "'26~Total inventory - excl. JVs (000 units)~1,210~1,207~1,252~1,278~1,338~1,444~1,425~of which STLA property "
+    '(incl. own dealers)~333~298~363~290~364~355~391~of which independent '
+    'dealers~877~909~889~988~973~1,088~1,035~As reported~Adjustments(1)~As adjusted~As reported~Adjustments(2)~As '
+    'adjusted~As reported~Adjustments(2)~As adjusted~As reported~Adjustments(2)~As adjusted~As '
+    'reported~Adjustments(2)~As adjusted~As reported~Adjustments(2)~As adjusted~As reported~Adjustments(2)~As '
+    'adjusted~As reported~Adjustments(2)~As adjusted~Combined Shipments - incl. JVs  (000 units)(1)~5,526~5,526~1,2'
+    '33~1,233~1,457~1,457~2,690~2,690~1,334~1,334~1,549~1,549~2,883~2,883~5,573~5,573~North America~1,432~3.5~1,436'
+    '~325~0.6~325~322~0.5~323~647~1.1~648~403~0.4~404~422~0.5~422~825~0.9~826~1,472~2.0~1,474~Enlarged Europe~2,576'
+    '~4.2~2,580~567~0.6~568~722~1.1~723~1,289~1.7~1,291~534~0.6~534~667~0.8~667~1,201~1.4~1,201~2,490~3.1~2,492~Mid'
+    'dle East & '
+    'Africa~534~0.7~535~116~0.1~116~135~0.1~135~251~0.2~251~128~0.1~128~163~0.1~164~291~0.2~292~542~0.4~543~South '
+    'America~912~—~912~211~211~260~260~471~471~252~252~277~277~529~529~1,000~—~1,000~China and India & Asia Pacific'
+    '~61~2.9~64~12~0.4~13~16~0.7~16~28~1.1~29~15~0.7~16~18~0.6~19~33~1.3~35~61~2.4~64~Maserati~11.3~-11.3~—~1.7~-1.'
+    '7~—~2.5~-2.5~—~4.2~-4.2~—~1.8~-1.8~—~1.9~-1.9~—~3.7~-3.7~—~7.9~-7.9~—~Consolidated Shipments - excl. JVs (000 '
+    'units)(1)~5,415~5,415~1,217~1,217~1,447~1,447~2,664~2,664~1,300~1,300~1,520~1,520~2,820~2,820~5,484~5,484~Nort'
+    'h America~1,432~3.5~1,436~325~0.6~325~322~0.5~323~647~1.1~648~403~0.4~404~422~0.5~422~825~0.9~826~1,472~2.0~1,'
+    '474~Enlarged Europe~2,576~4.2~2,580~567~0.6~568~722~1.1~723~1,289~1.7~1,291~534~0.6~534~667~0.8~667~1,201~1.4~'
+    '1,201~2,490~3.1~2,492~Middle East & '
+    'Africa~423~0.7~424~100~0.1~100~125~0.1~125~225~0.2~225~94~0.1~95~134~0.1~134~228~0.2~229~453~0.4~454~South '
+    'America~912~—~912~211~211~260~260~471~471~252~252~277~277~529~529~1,000~—~1,000~China and India & Asia Pacific'
+    '~61~2.9~64~12~0.4~13~16~0.7~16~28~1.1~29~15~0.7~16~18~0.6~19~33~1.3~35~61~2.4~64~Maserati~11.3~-11.3~—~1.7~-1.'
+    '7~—~2.5~-2.5~—~4.2~-4.2~—~1.8~-1.8~—~1.9~-1.9~—~3.7~-3.7~—~7.9~-7.9~—'
+).replace('~', '\n')
+
+STLA_FS_H1_2024 = (
+    "Shipments and Inventory~H1 '22~H2 '22~FY '22~Q1 '23~Q2 '23~H1 '23~Q3 '23~Q4 '23~H2 '23~FY '23~Q1 '24~Q2 '24~H1"
+    " '24~Combined shipments - excl. JVs (000 units) "
+    '(1)~3033~2,970~6,003~1,538~1,789~3,327~1,478~1,588~3,066~6,393~1,371~1,560~2,931~North America (000 '
+    'units)~959~902~1,861~509~514~1,023~470~410~880~1,903~407~431~838~Enlarged Europe (000 '
+    'units)~1362~1,264~2,626~657~821~1,478~599~737~1,336~2,814~615~772~1,387~Middle East & Africa (000 '
+    'units)~199~227~426~131~170~301~139~176~315~616~154~119~273~South America (000 '
+    'units)~403~456~859~191~229~420~227~232~459~879~177~217~394~China & India & Asia Pacific (000 '
+    'units)~100~105~205~42~48~90~37~27~64~154~15~17~32~Maserati (000 '
+    'units)~10.2~15.7~25.9~8.4~6.9~15.3~5.3~6.0~11.3~26.6~3.3~3.2~6.5~Consolidated shipments - excl. JVs (000 '
+    'units) (1)~2934~2,848~5,782~1,476~1,726~3,202~1,427~1,539~2,966~6,168~1,335~1,537~2,872~North America (000 '
+    'units)~959~902~1,861~509~514~1,023~470~410~880~1,903~407~431~838~Enlarged Europe (000 '
+    'units)~1362~1,264~2,626~657~821~1,478~599~737~1,336~2,814~615~772~1,387~Middle East & Africa (000 '
+    'units)~138~145~283~83~125~208~105~130~235~443~118~96~214~South America (000 '
+    'units)~403~456~859~191~229~420~227~232~459~879~177~217~394~China & India & Asia Pacific (000 '
+    'units)~62~65~127~28~30~58~20~24~44~102~15~17~32~Maserati (000 '
+    "units)~10.2~15.7~25.9~8.4~6.9~15.3~5.3~6.0~11.3~26.6~3.3~3.2~6.5~June '22~Dec. '22~March '23~June '23~Sept "
+    "'23~Dec. '23~March '24~June '24~Total inventory - excl. JVs (000 "
+    'units)~845~1,074~1,302~1,374~1,387~1,459~1,393~1,408~of which STLA property (incl. own '
+    'dealers)~141~230~384~320~388~331~423~340~of which independent dealers~704~844~918~1054~999~1128~970~1068'
+).replace('~', '\n')
+
+STLA_PRES_Q3_2026_P23 = (
+    'Q 3  2 0 2 6  K E Y  C O M M E R C I A L  M E T R I C S~1.~Market share information is derived from '
+    'third-party industry sources (e.g. Agence Nationale des Titres Sécurisés (ANTS), Associação Nacional dos '
+    'Fabricantes de Veículos~Automotores (ANFAVEA),~Ministry of Infrastructure and Sustainable Mobility (MIMS), '
+    'Ward’s Automotive) and internal information.  Represents PC and LCVs, except as noted below:~• Enlarged Europe'
+    ' excludes Russia and Belarus;~• Middle East & Africa exclude Iran and Sudan in all periods presented, and '
+    'Syria in 2025 only;~• South America excludes Cuba; and~• Asia Pacific reflects aggregate for major markets '
+    'where Stellantis competes including China (PC only) including licensed sales from Dongfeng Peugeot Citroën '
+    'Automobiles,~and Japan (PC), India (PC), South Korea (PC + Pickups), Australia, New Zealand and South East '
+    'Asia~Figures may not add due to rounding.  Prior period figures have been updated to reflect current '
+    'information provided by third party industry sources.~23~STLA Combined Sales~STLA Market Share~STLA + LPM '
+    "Combined Sales*~STLA + LPM Market Share*~Q3 '26~Q3 '25~Δ%~Q3 '26~Q3 '25~Δ~Q3 '26~Q3 '25~Δ%~Q3 '26~Q3 "
+    "'25~Δ~North America~379~375~+1%~7.5%~7.4%~+10 bps~380~375~+1%~7.5%~7.4%~+10 bps~Enlarged "
+    'Europe~564~566~0%~14.0%~14.4%~(40) bps~597~567~+5%~14.8%~14.6%~+20 bps~Middle East & '
+    'Africa~102~131~(22)%~10.1%~11.6%~(150) bps~102~131~(22)%~10.2%~11.6%~(140) bps~South '
+    'America~249~259~(4)%~18.6%~22.0%~(340) bps~253~259~(2)%~18.9%~22.0%~(310) bps~Asia '
+    'Pacific~18~25~(27)%~0.2%~0.3%~(10) bps~20~26~(22)%~0.2%~0.3%~(10) bps~Total~1,313~1,348~(3)%~6.5%~6.4%~+10 '
+    'bps~1,352~1,357~(0.4)%~6.7%~6.4%~+30 bps~000 units~•~Refer to Appendix for definitions and notes to the '
+    'presentation'
+).replace('~', '\n')
 
 PII_Q3 = '\n'.join([
   'Third quarter sales were $2,043 million, up 11 percent. North America sales of $1,815 million represented 89 percent '
@@ -134,49 +207,102 @@ def _all_verified(test, rows, content):
 
 
 class StellantisTest(unittest.TestCase):
-  def test_quarter_regions(self):
-    rows, unknown = bd.parse('STLA', _doc(), _edgar(STLA_Q3))
+  """2026-12-11 출처 교체(사용자 선택 S5·S6) — 출하 = IR 팩트시트 2쪽 시계열 · 점유율 = IR 발표자료 「KEY COMMERCIAL METRICS」 ·
+  EDGAR 6-K 는 표식만(STAMP_ONLY). 표본은 쪽 글자층 줄 그대로라 인용 대조(verify)도 같은 글로 본다."""
+
+  def test_factsheet_shipments(self):
+    rows, unknown = bd.parse_stla_factsheet([(2, STLA_FS_Q3_2026)])
+    got = {(r.metric, r.label_raw, r.period): r.value for r in rows}
+    self.assertEqual(got[('shipments', 'North America', '2026-Q3')], 357_000)
+    self.assertEqual(got[('combined_shipments', 'Enlarged Europe', '2025-Q2')], 723_000)
+    self.assertEqual(got[('shipments', 'North America', '2024')], 1_436_000)   # FY '24 as adjusted
+    self.assertEqual(got[('combined_shipments', 'Asia Pacific', '2026-Q3')], 16_000)
+    self.assertEqual(got[('shipments', 'China and India & Asia Pacific', '2026-Q3')], 15_000)
+    self.assertEqual(got[('combined_shipments', 'Middle East & Africa', '2023-H1')], 301_000)
+    self.assertEqual(got[('shipments', 'Maserati', '2022')], 25_900)
     self.assertEqual(unknown, [])
-    na = _find(rows, kind='region', label_raw='NORTH AMERICA', metric='shipments', period='2026-Q3')
-    self.assertEqual([r.value for r in na], [357000])
-    self.assertEqual(_find(rows, label_raw='ENLARGED EUROPE', period='2025-Q3')[0].value, 534000)   # 전년 칸
-    mea = {r.metric: r.value for r in _find(rows, label_raw='MIDDLE EAST & AFRICA', period='2026-Q3')}
-    self.assertEqual(mea, {'combined_shipments': 95000, 'shipments': 75000})   # 연결 = shipments
-    self.assertEqual(_find(rows, label_raw='SOUTH AMERICA', period='2026-Q3')[0].value, 251000)
-    china = {r.metric: r.value for r in _find(rows, label_raw='ASIA PACIFIC', period='2026-Q3')}
-    self.assertEqual(china, {'combined_shipments': 16000, 'shipments': 15000})
-    self.assertEqual(_find(rows, label_raw='NORTH AMERICA', period_grain='ytd', period='2026-9M')[0].value, 1181000)
-    # 그룹 요약 표(권역 머리 없음)의 1,286 은 지역 행이 아니다
-    self.assertFalse(_find(rows, value=1286000))
-    _all_verified(self, rows, _edgar(STLA_Q3))
+    self.assertTrue(all(r.page == 2 and r.unit == 'units' and r.extractor == 'code' for r in rows))
+    # 재작성 대조표(같은 블록 이름이 다시 나온다)는 읽지 않는다 — 기간마다 한 행
+    keys = [(r.metric, r.label_raw, r.period) for r in rows]
+    self.assertEqual(len(keys), len(set(keys)))
+    grains = {r.period: r.period_grain for r in rows}
+    self.assertEqual((grains['2024'], grains['2025-H1'], grains['2026-Q3']), ('year', 'half', 'quarter'))
+    _all_verified(self, rows, _txt(STLA_FS_Q3_2026))
 
-  def test_share_sentences(self):
-    rows, _ = bd.parse('STLA', _doc(), _edgar(STLA_Q3))
-    share = {r.label_raw: r.value for r in _find(rows, kind='share')}
-    # 지역 이름이 같은 문장 앞에 붙은 꼴만 — 남미 「regional leadership with an 18.6%」 은 지역이 문장 밖이라 안 잡는다
-    self.assertEqual(share, {'North America': 7.5, 'EU30': 14.8})
-    self.assertTrue(all(r.unit == 'share_pct' and r.period == '2026-Q3' for r in _find(rows, kind='share')))
+  def test_factsheet_zero_maserati_skipped(self):
+    rows, _ = bd.parse_stla_factsheet([(2, STLA_FS_Q3_2026)])
+    mas = {r.period for r in _find(rows, label_raw='Maserati')}
+    self.assertIn('2024-H2', mas)                                      # 4.8 (as reported 시절)
+    self.assertFalse({p for p in mas if p >= '2025'} | ({'2024'} & mas))   # FY '24 as adjusted 이후 0.0 → 행 없음
 
-  def test_full_year_and_half(self):
-    rows, unknown = bd.parse('STLA', _doc(), _edgar(STLA_FY))
+  def test_factsheet_old_layout(self):
+    """가장 옛 판(H1 2024) — 블록 이름 소문자 · 권역 뒤 「(000 units)」 · 'China & India & Asia Pacific' · 쉼표 없는 수."""
+    rows, unknown = bd.parse_stla_factsheet([(2, STLA_FS_H1_2024)])
     self.assertEqual(unknown, [])
-    self.assertEqual(_find(rows, label_raw='NORTH AMERICA', period_grain='year', period='2025')[0].value, 1472000)
-    self.assertEqual(_find(rows, label_raw='MASERATI', period='2025')[0].value, 7900)
-    self.assertEqual(_find(rows, label_raw='SOUTH AMERICA', period_grain='half', period='2025-H2')[0].value, 529000)
-    # 오른쪽 블록이 끝난 짧은 행 = 왼쪽(Combined 가 먼저 온 블록)의 연결 출하
-    mea = {r.metric: r.value for r in _find(rows, label_raw='MIDDLE EAST & AFRICA', period='2025-H2')}
-    self.assertEqual(mea, {'combined_shipments': 291000, 'shipments': 228000})
-    _all_verified(self, rows, _edgar(STLA_FY))
+    got = {(r.metric, r.label_raw, r.period): r.value for r in rows}
+    self.assertEqual(got[('combined_shipments', 'Enlarged Europe', '2022-H1')], 1_362_000)
+    self.assertEqual(got[('shipments', 'China & India & Asia Pacific', '2024-Q2')], 17_000)
+    self.assertEqual(got[('combined_shipments', 'Maserati', '2023-Q1')], 8_400)
+    _all_verified(self, rows, _txt(STLA_FS_H1_2024))
 
-  def test_unknown_region_not_misattributed(self):
-    text = STLA_FY.replace('MIDDLE EAST & AFRICA | SOUTH AMERICA', 'MIDDLE EAST & AFRICA | LATAM NEW')
-    rows, unknown = bd.parse('STLA', _doc(), _edgar(text))
+  def test_factsheet_unknown_region_reported(self):
+    text = STLA_FS_Q3_2026.replace('\nSouth America\n', '\nLATAM NEW\n')
+    rows, unknown = bd.parse_stla_factsheet([(2, text)])
     self.assertIn('LATAM NEW', unknown)
     self.assertFalse(_find(rows, label_raw='LATAM NEW'))
-    self.assertFalse(_find(rows, label_raw='SOUTH AMERICA'))
+    self.assertTrue(_find(rows, label_raw='North America'))   # 다른 권역은 그대로
 
-  def test_not_applicable(self):
-    self.assertIsNone(bd.parse('STLA', _doc(), _txt('no regional tables here')))
+  def test_factsheet_bad_sum_dropped(self):
+    """한 권역 값을 바꾸면 그 블록의 그 기간 칸만 빠지고 이름을 알린다(조용히 틀린 칸보다 빈칸)."""
+    lines = STLA_FS_Q3_2026.split('\n')
+    i = lines.index('North America')   # 첫 블록(Combined)의 북미 행
+    lines[i + 19] = '400'              # Q3 '26 칸 357 → 400
+    rows, unknown = bd.parse_stla_factsheet([(2, '\n'.join(lines))])
+    self.assertFalse(_find(rows, metric='combined_shipments', period='2026-Q3'))
+    self.assertTrue(_find(rows, metric='combined_shipments', period='2026-Q2'))
+    self.assertTrue(_find(rows, metric='shipments', period='2026-Q3'))
+    self.assertTrue(any('2026-Q3' in u for u in unknown))
+
+  def test_commercial_share(self):
+    rows, unknown = bd.parse_stla_commercial([(23, STLA_PRES_Q3_2026_P23)])
+    self.assertEqual(unknown, [])
+    got = {(r.label_raw, r.period): r.value for r in rows}
+    self.assertEqual(got[('North America', '2026-Q3')], 7.5)
+    self.assertEqual(got[('Enlarged Europe', '2026-Q3')], 14.0)
+    self.assertEqual(got[('Middle East & Africa', '2026-Q3')], 10.1)
+    self.assertEqual(got[('Asia Pacific', '2026-Q3')], 0.2)
+    self.assertEqual(got[('South America', '2025-Q3')], 22.0)   # 전년 칸도 담는다(결정 C7)
+    self.assertFalse(_find(rows, label_raw='Total'))
+    self.assertTrue(all(r.kind == 'share' and r.unit == 'share_pct' and r.page == 23 for r in rows))
+    self.assertEqual(len(rows), 10)   # 5 권역 × (이번·전년) — 리프모터 포함 칸(STLA + LPM)은 안 읽는다
+    _all_verified(self, rows, _txt(STLA_PRES_Q3_2026_P23))
+
+  def test_commercial_ytd_header(self):
+    text = STLA_PRES_Q3_2026_P23.replace('Q 3  2 0 2 6  K E Y', 'S E P T  Y T D  2 0 2 6  K E Y') \
+      .replace("Q3 '26", "YTD '26").replace("Q3 '25", "YTD '25")
+    rows, _ = bd.parse_stla_commercial([(24, text)])
+    self.assertEqual({(r.period_grain, r.period) for r in rows}, {('ytd', '2026-9M'), ('ytd', '2025-9M')})
+
+  def test_commercial_absent(self):
+    self.assertIsNone(bd.parse_stla_commercial([(5, 'Market share gains in North America')]))
+
+  def test_dispatch(self):
+    fs = Content(text=STLA_FS_Q3_2026, tables=[], raw=b'')
+    rows, _ = bd.parse('STLA', _doc(doc_type='fact_sheet', form='fact-sheet'), fs)
+    self.assertTrue(_find(rows, label_raw='North America', period='2026-Q3'))
+    pres = Content(text=STLA_PRES_Q3_2026_P23, tables=[], raw=b'')
+    rows, _ = bd.parse('STLA', _doc(doc_type='presentation', form='results-presentation'), pres)
+    self.assertTrue(_find(rows, kind='share'))
+    # 표가 없는 발표자료(2025 판 — 점유율이 문장뿐)는 표식만
+    self.assertIs(bd.parse('STLA', _doc(doc_type='presentation'), _txt('no table')), bd.STAMP_ONLY)
+    self.assertIs(bd.parse('STLA', _doc(doc_type='investor_day'), _txt('x')), bd.STAMP_ONLY)
+
+  def test_edgar_stamp_only(self):
+    self.assertIs(bd.parse('STLA', _doc(), _edgar(STLA_Q3)), bd.STAMP_ONLY)
+
+  def test_factsheet_without_table_is_empty_not_stamp(self):
+    """팩트시트인데 출하 표가 없으면 0행(꼴이 바뀜 → 수집기가 경고·표식 안 찍음) — 조용히 처리됨이 되지 않게."""
+    self.assertEqual(bd.parse('STLA', _doc(doc_type='fact_sheet'), _txt('Net revenues 1,000')), ([], []))
 
 
 class PolarisTest(unittest.TestCase):

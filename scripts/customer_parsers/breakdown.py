@@ -1,25 +1,21 @@
-"""지역·차종·점유율 «수준» 값 코드 파서(C-3) — 스텔란티스 EDGAR 6-K · 폴라리스 EDGAR 8-K · 포르쉐 팩트시트 XLSX ·
-폭스바겐 분기 인도 보도자료(2026-11-13 — 사용자 「폭스바겐 지역·차종·점유율이 제대로 집계 안 됐다」).
+"""지역·차종·점유율 «수준» 값 코드 파서(C-3) — 스텔란티스 IR 팩트시트·발표자료(2026-12-11 · EDGAR 6-K 에서 교체) ·
+폴라리스 EDGAR 8-K · 포르쉐 팩트시트 XLSX · 폭스바겐 분기 인도 보도자료(2026-11-13 — 사용자 「폭스바겐 지역·차종·점유율이
+제대로 집계 안 됐다」).
 
 계획 = docs/plans/2026-11-11-customers-page-revisions.md 「Task C-3」. 행 꼴·검사 = lib/customer_breakdown.py(Row · verify).
 숫자 수집기 등록부(customer_parsers.MODULE_NAMES)에 넣지 않는다 — collect_customer_breakdown.py 만 부른다.
 
 parse(ticker, doc, content) →
   None            이 문서는 코드 몫이 아니다(그 회사 파서가 없거나 서식 표지가 없다) → 정기 실행은 API 읽기로
+  STAMP_ONLY      코드 몫인데 읽을 표가 없다(스텔란티스 EDGAR · 표 없는 발표자료 · Investor Day) → 행 0개로 표식만
   (rows, unknown) 서식을 알아봤다. rows 가 비면 꼴이 바뀐 것 → 호출부가 처리 표식을 찍지 않고 경고한다.
                   unknown = 처음 보는 권역·차종 라벨(행을 만들지 않는다 — 엉뚱한 권역에 붙이지 않게) → 라벨 사전에 더할 것.
 
 인용(quote)은 원문 표 행의 연속 구간(row_text 의 부분 문자열) · 열 고르기는 머리 글로 한다(quote_check 는 열을 잘못
 골라도 같은 행 안의 숫자면 통과시킨다 — 열 선택은 파서 책임).
 
-실물(2026-11-12 · 문서 229·236·242·250 / 2·4·8·10 / 2149~2151·2169)로 확인한 꼴:
-- 스텔란티스: 표 행 「NORTH AMERICA | ENLARGED EUROPE」(권역 머리 · 1~2칸) 다음 「€ million, except as otherwise stated |
-  Q3 2026 | Q3 2025 | Change | € million… | …」(블록마다 기간 머리) 다음 「Shipments (000s) | 357 | 404 | (47) | Shipments
-  (000s) | 588 | …」. 합작사가 있는 권역(중동·아프리카 · 중국·인도·아태)은 Combined/Consolidated 두 행 — 오른쪽 블록이
-  먼저 끝나면 다음 행은 왼쪽 블록만 있다(「Consolidated shipments | 228 | 209 | +19」). 기간 머리 = 분기 · YTD · H2 · 연도.
-  점유율은 문장이다 — 지역 이름이 같은 문장 앞에 붙은 꼴(「North America market share increased to 7.5%」)만 잡는다.
-  남미·중동 문장(「regional leadership with an 18.6% market share」)은 지역이 앞 문단에만 있어 코드가 안 잡는다
-  (SHORTCUT: 문단 머리로 지역을 이어 받으면 잡힌다 → 소급(C-5)·API 읽기가 메운다).
+실물(2026-11-12 · 문서 2·4·8·10 / 2149~2151·2169)로 확인한 꼴:
+- 스텔란티스: 아래 「스텔란티스」 절 머리 설명(2026-12-11 실물 — 팩트시트 2쪽 시계열 · 발표자료 KEY COMMERCIAL METRICS 쪽).
 - 폴라리스: 문장 「North America sales of $1,815 million represented 89 percent of total Company sales and increased 14
   percent from $1,586 million in the third quarter of 2025」 · International 같은 꼴(전년 값 없음). 4분기판은 전년 값이
   「from $1,481 million in 2024」 라 분기인지 모른다 → 「in the <서수> quarter of YYYY」 일 때만 전년 행을 낸다.
@@ -38,33 +34,7 @@ from lib.doc_text import norm_text, row_text
 _NUM = re.compile(r'\d{1,3}(?:,\d{3})+(?:\.\d+)?|\d+(?:\.\d+)?')   # 음수·괄호(증감 칸)는 수준 값이 아니다
 _ORD = {'first': 1, 'second': 2, 'third': 3, 'fourth': 4}
 
-# ── 스텔란티스 ───────────────────────────────────────────────────────────────
-STLA_REGIONS = {
-  'NORTH AMERICA': '북미',
-  'ENLARGED EUROPE': '확대 유럽',
-  'MIDDLE EAST & AFRICA': '중동·아프리카',
-  'SOUTH AMERICA': '남미',
-  'CHINA AND INDIA & ASIA PACIFIC': '중국·인도·아시아태평양',   # 2025 까지의 부문 이름
-  'CHINA AND INDIA & PACIFIC': '중국·인도·아시아태평양',        # FY 2025 판 H2 표의 원문 오기 — 한국어 라벨은 위와 같게
-  'ASIA PACIFIC': '아시아태평양',                                # 2026 1분기판부터의 부문 이름
-  'MASERATI': '마세라티(브랜드 부문)',
-}
-STLA_DEF = {
-  'shipments': '스텔란티스 부문별 연결 출하(공장 → 딜러·유통사 · 합작사 제외 · 천 대 단위 발표)',
-  'combined_shipments': '스텔란티스 부문별 합산 출하(연결 출하 + 연결하지 않는 합작사 출하 · 천 대 단위 발표)',
-}
-STLA_SHARE_KO = {'North America': '북미', 'EU30': '유럽(EU30)', 'Enlarged Europe': '확대 유럽', 'South America': '남미',
-                 'Middle East & Africa': '중동·아프리카', 'Middle East and Africa': '중동·아프리카', 'Brazil': '브라질',
-                 'Argentina': '아르헨티나', 'India': '인도', 'China': '중국'}
-STLA_SHARE_DEF = '스텔란티스 발표 시장 점유율(승용+경상용 · 회사가 인용한 제3자 산업 통계 · 리프모터 제외 값)'
-_STLA_SHARE = re.compile(r'\b(' + '|'.join(re.escape(k) for k in STLA_SHARE_KO) + r') market share '
-                         r'(?:was|increased to|decreased to|rose to|fell to|declined to|grew to|reached) '
-                         r'(\d{1,2}(?:\.\d{1,2})?)%')
-_EUR_HEAD = re.compile(r'€ million(?:,.*)?')
-_SHIP = re.compile(r'(Combined |Consolidated )?[Ss]hipments(?: \(\d+\))*(?: \(000s\))?')
-_UPPER = re.compile(r"[A-Z][A-Z &'.,-]*[A-Z]")
-_NOT_LABEL = {'bps', 'n.m.', 'nm', '%', '-', '$'}
-
+# ── 공용 ──────────────────────────────────────────────────────────────────────
 
 def _filled(row) -> list[tuple[int, str]]:
   return [(i, norm_text(c)) for i, c in enumerate(row) if norm_text(c)]
@@ -79,102 +49,206 @@ def _long_enough(cells: list[str], n: int) -> str:
   return row_text(cells[:n])
 
 
-def _is_label(c: str) -> bool:
-  return bool(re.search(r'[A-Za-z]', c)) and c.lower() not in _NOT_LABEL
+# 「이 문서는 코드 몫인데 읽을 표가 없다」 — 수집기는 행 0개로 처리 표식만 찍는다(경고 없음 · API 로 넘기지 않음).
+# None(코드 몫 아님 → API) · ([], …)(표를 알아봤는데 0행 → 꼴이 바뀜 경고)과 다르다.
+STAMP_ONLY = type('StampOnly', (), {'__repr__': lambda self: 'STAMP_ONLY'})()
 
 
-def _stla_period(cell: str, doc_q: int | None) -> tuple[str, str] | None:
-  c = norm_text(cell)
-  if m := re.fullmatch(r'Q([1-4]) (20\d\d)', c):
-    return 'quarter', f'{m[2]}-Q{m[1]}'
-  if m := re.fullmatch(r'H([12]) (20\d\d)', c):
-    return 'half', f'{m[2]}-H{m[1]}'
-  if m := re.fullmatch(r'(?:FY )?(20\d\d)', c):
-    return 'year', m[1]
-  if (m := re.fullmatch(r'YTD (20\d\d)', c)) and doc_q:
-    return ('year', m[1]) if doc_q == 4 else ('ytd', f'{m[1]}-{doc_q * 3}M')
-  return None
+def _pdf_pages(content) -> list[tuple[int | None, str]]:
+  """(쪽 번호, 그 쪽 글자층) — 검사기(SourcePages)와 같은 pymupdf 글이라 인용이 그 쪽에서 그대로 찾아진다.
+  PDF 가 아니면 본문 하나(쪽 없음 — 검사기도 본문 전체로 본다)."""
+  from lib.customer_breakdown import SourcePages
+  src = SourcePages(content)
+  if src.is_pdf:
+    return [(i + 1, t) for i, t in enumerate(src.pages)]
+  return [(None, getattr(content, 'text', '') or '')]
 
 
-def _stla_heads(tables) -> list[list[tuple[int, str]]]:
-  return [_filled(r) for t in tables for r in t if r and _filled(r) and _EUR_HEAD.fullmatch(_filled(r)[0][1])]
+def _lines(text: str) -> list[str]:
+  return [s for s in (norm_text(x) for x in text.split('\n')) if s]
 
 
-def parse_stellantis(doc: dict, content) -> tuple[list[Row], list[str]] | None:
-  tables = getattr(content, 'tables', None) or []
-  heads = _stla_heads(tables)
-  qs = [m for h in heads if len(h) > 1 and (m := re.fullmatch(r'Q([1-4]) 20\d\d', h[1][1]))]
-  doc_q = int(qs[0][1]) if qs else None
-  main = next((p for h in heads if len(h) > 1 and (p := _stla_period(h[1][1], doc_q))), None)
+# ── 스텔란티스(2026-12-11 출처 교체 · 사용자 선택 S5·S6) ─────────────────────
+# 출하 = IR 분기 팩트시트 2쪽 «Shipments» 시계열 · 점유율 = IR 실적 발표자료 「KEY COMMERCIAL METRICS」 쪽 표 ·
+# EDGAR 6-K 는 표식만(STAMP_ONLY — 옛 EDGAR 권역 표·점유율 문장 파서는 지웠다). 계획 docs/plans/2026-12-11-customers-stellantis-ir.md.
+# 실물(2026-12-11 · Q3 2026 판 · 가장 옛 판 H1 2024)로 확인한 꼴 — pymupdf 쪽 글은 셀이 한 줄씩:
+#  - 팩트시트: 기간 머리 「FY '22 · H1 '23 · … · Q3 '26」(FY '24 뒤에 「as reported」·「as adjusted(2)」 줄이 붙어 같은 해가 두 칸
+#    — 2026 재분류 반영값 as adjusted 만 읽는다) → 블록 줄 「Combined Shipments - incl. JVs (000 units)(1)」(옛 판
+#    「Combined shipments - excl. JVs (000 units) (1)」 — 이름이 excl. 이어도 Combined 다) → 그룹 합계 N칸 → 권역 줄 + N칸 … →
+#    「Consolidated …」 블록 → 재고 표(「March '25」)에서 끝. 같은 쪽 아래 재작성 대조표(As reported / Adjustments / As adjusted)에
+#    같은 블록 이름이 또 나오지만 기간 머리 바로 뒤가 아니라 읽지 않는다. 옛 판 권역 줄엔 「(000 units)」가 붙고 쉼표 없는 수(1362).
+#  - 발표자료: 머리 「Q 3  2 0 2 6  K E Y  C O M M E R C I A L  M E T R I C S」(글자 사이 띄움 · YTD 쪽은 「S E P T  Y T D …」) →
+#    묶음 머리 4줄(STLA Combined Sales · STLA Market Share · STLA + LPM Combined Sales* · STLA + LPM Market Share*) → 기간 칸
+#    (Q3 '26 · Q3 '25 · Δ) × 4 → 권역 줄 + 12칸 … → Total. 점유율은 둘째 묶음(리프모터 제외 값)의 이번·전년 칸(결정 C7 — 둘 다).
+#    2025 판 발표자료엔 이 표가 없다(점유율이 문장뿐) → STAMP_ONLY.
+STLA_REGIONS = {
+  'NORTH AMERICA': '북미',
+  'ENLARGED EUROPE': '확대 유럽',
+  'MIDDLE EAST & AFRICA': '중동·아프리카',
+  'SOUTH AMERICA': '남미',
+  'CHINA AND INDIA & ASIA PACIFIC': '중국·인도·아시아태평양',   # 2025 까지의 부문 이름(2026 판 팩트시트도 연결 블록은 이 이름)
+  'CHINA & INDIA & ASIA PACIFIC': '중국·인도·아시아태평양',     # 옛 팩트시트(H1 2024) 표기
+  'ASIA PACIFIC': '아시아태평양',                                # 2026 1분기판부터의 부문 이름
+  'MASERATI': '마세라티(브랜드 부문)',
+}
+STLA_DEF = {
+  'shipments': '스텔란티스 부문별 연결 출하(공장 → 딜러·유통사 · 합작사 제외 · 천 대 단위 발표)',
+  'combined_shipments': '스텔란티스 부문별 합산 출하(연결 출하 + 연결하지 않는 합작사 출하 · 천 대 단위 발표)',
+}
+STLA_SHARE_KO = {'North America': '북미', 'Enlarged Europe': '확대 유럽', 'South America': '남미',
+                 'Middle East & Africa': '중동·아프리카', 'Asia Pacific': '아시아태평양'}
+STLA_SHARE_DEF = '스텔란티스 발표 시장 점유율(승용+경상용 · 회사가 인용한 제3자 산업 통계 · 리프모터 제외 값)'
+_STLA_SKIP = {'Total'}   # 그룹 합계 행 — 권역이 아니다(모르는 라벨로 알리지도 않는다)
+_FS_COL = re.compile(r"(FY|H[12]|Q[1-4]) '(\d\d)")
+_FS_BASIS = re.compile(r'as (reported|adjusted)(?:\s*\(\d\))?', re.I)
+_FS_BLOCK = re.compile(r'(Combined|Consolidated) shipments\b.*\(000 units\)', re.I)
+_FS_UNITS = re.compile(r'\s*\(000 units\)$')
+_CM_HEAD = re.compile(r'(?:Q([1-4])|H([12])|([A-Z]{3,5})YTD)(20\d\d)KEYCOMMERCIALMETRICS')
+_CM_COL = re.compile(r"(Q[1-4]|H[12]|FY|YTD) '(\d\d)")
+_CM_CELL = re.compile(r'[+-]?\(?\d[\d,]*(?:\.\d+)?\)?\s*%?(?:\s*bps)?|-|—|n\.?m\.?', re.I)
+_CM_SHARE = re.compile(r'(\d{1,2}(?:\.\d{1,2})?)%')
+_MONTH3 = {m: i + 1 for i, m in enumerate(('JAN', 'FEB', 'MAR', 'APR', 'MAY', 'JUN', 'JUL', 'AUG', 'SEP', 'OCT', 'NOV',
+                                           'DEC'))}
+
+
+def _fs_period(m: re.Match) -> tuple[str, str]:
+  kind, year = m[1], f'20{m[2]}'
+  if kind == 'FY':
+    return 'year', year
+  return ('half', f'{year}-{kind}') if kind[0] == 'H' else ('quarter', f'{year}-{kind}')
+
+
+def _fs_values(lines: list[str], i: int, n: int) -> list[float] | None:
+  cells = lines[i:i + n]
+  if len(cells) < n or not all(_NUM.fullmatch(c) for c in cells):
+    return None
+  return [to_number(c) for c in cells]
+
+
+def parse_stla_factsheet(pages: list[tuple[int | None, str]]) -> tuple[list[Row], list[str]] | None:
+  """팩트시트 쪽들 → (권역 출하 행, 처음 보는 권역·합계 불일치 이름). 출하 표가 어디에도 없으면 None.
+  검산: 블록마다 기간 칸별로 권역 합 ≈ 그룹 합계 줄(각 칸이 천 대 반올림이라 ±권역 수 × 0.5) — 안 맞는 칸은 그 블록 전체를 버린다."""
   rows: list[Row] = []
   unknown: list[str] = []
-  saw_region = False
-  for t in tables:
-    regions = blocks = None
-    combined: set[int] = set()
-    consolidated: set[int] = set()
-    for raw in t:
-      cells = _filled(raw)
-      if not cells:
+  found = False
+  for page, text in pages:
+    lines = _lines(text)
+    i = 0
+    while i < len(lines):
+      if not _FS_COL.fullmatch(lines[i]):
+        i += 1
         continue
-      texts = [c for _, c in cells]
-      if len(texts) <= 2 and all(_UPPER.fullmatch(c) for c in texts):
-        regions, blocks = texts, None   # 새 권역 표
-        continue
-      if _EUR_HEAD.fullmatch(texts[0]):
-        pos = [k for k, (_, c) in enumerate(cells) if _EUR_HEAD.fullmatch(c)]
-        if regions and len(pos) == len(regions):
-          blocks = [(regions[b], _stla_period(cells[k + 1][1], doc_q) if k + 1 < len(cells) else None,
-                     _stla_period(cells[k + 2][1], doc_q) if k + 2 < len(cells) else None) for b, k in enumerate(pos)]
-          saw_region = True
-        else:
-          blocks = None   # 권역 머리 없는 표(그룹 요약) · 칸 수가 안 맞는 머리 — 읽지 않는다
-        regions, combined, consolidated = None, set(), set()
-        continue
-      if not blocks:
-        continue
-      labels = [k for k, (_, c) in enumerate(cells) if _is_label(c)]
-      for li, k in enumerate(labels):
-        m = _SHIP.fullmatch(cells[k][1])
-        if not m:
-          continue
-        if len(labels) == len(blocks):
-          b = li
-        else:   # 오른쪽 블록이 먼저 끝난 짧은 행 — Combined 를 먼저 낸 블록의 Consolidated 일 때만 어디인지 안다
-          cand = [x for x in combined - consolidated] if m[1] == 'Consolidated ' else []
-          if len(blocks) == 1:
-            b = 0
-          elif len(cand) == 1:
-            b = cand[0]
-          else:
+      cols: list[tuple[str, str] | None] = []
+      while i < len(lines) and ((m := _FS_COL.fullmatch(lines[i])) or (cols and _FS_BASIS.fullmatch(lines[i]))):
+        if m:
+          cols.append(_fs_period(m))
+        elif _FS_BASIS.fullmatch(lines[i])[1].lower() == 'reported':
+          cols[-1] = None   # 같은 해 as adjusted 칸이 뒤따른다
+        i += 1
+      n = len(cols)
+      while n > 1 and i < len(lines) and (bm := _FS_BLOCK.match(lines[i])):
+        total = _fs_values(lines, i + 1, n)
+        if total is None:
+          break
+        found = True
+        metric = 'combined_shipments' if bm[1].lower() == 'combined' else 'shipments'
+        regs: list[tuple[int, list[float]]] = []
+        j = i + 1 + n
+        while j < len(lines) and not _FS_BLOCK.match(lines[j]) and not _NUM.fullmatch(lines[j]):
+          vals = _fs_values(lines, j + 1, n)
+          if vals is None:
+            break   # 표 끝(재고 표 머리 「March '25」 등)
+          regs.append((j, vals))
+          j += 1 + n
+        bad = {c for c in range(n) if cols[c] and abs(sum(v[c] for _, v in regs) - total[c]) > 0.5 * len(regs) + 0.01}
+        for c in sorted(bad):
+          unknown.append(f'{metric} {cols[c][1]} 합계 불일치')
+        for j0, vals in regs:
+          label = _FS_UNITS.sub('', lines[j0])
+          key = label.upper()
+          if key not in STLA_REGIONS:
+            if label not in unknown:
+              unknown.append(label)
             continue
-        if b >= len(blocks):
-          continue
-        region, cur_p, prv_p = blocks[b]
-        if region not in STLA_REGIONS:
-          if region not in unknown:
-            unknown.append(region)
-          continue
-        metric = 'combined_shipments' if m[1] == 'Combined ' else 'shipments'
-        (combined if metric == 'combined_shipments' else consolidated).add(b)
-        tail = cells[k + 1:k + 4]
-        end = tail[-1][0] if tail else cells[k][0]
-        quote = row_text(raw[cells[k][0]:end + 1])
-        for per, (_, val) in zip((cur_p, prv_p), tail[:2]):
-          if per and _NUM.fullmatch(val):
-            rows.append(Row('region', metric, region, STLA_REGIONS[region], per[0], per[1],
-                            round(to_number(val) * 1000), 'units', quote, None, STLA_DEF[metric], 'code'))
-  if not saw_region:
-    return None
-  if main:
-    seen = set()
-    for m in _STLA_SHARE.finditer(norm_text(getattr(content, 'text', '') or '')):
-      if m[1] in seen:
+          for c, per in enumerate(cols):
+            if per is None or c in bad or vals[c] == 0:
+              continue
+            quote = ' '.join(lines[j0:j0 + 2 + c])   # 권역 줄부터 이 칸까지(쪽 글자층의 연속 구간)
+            rows.append(Row('region', metric, label, STLA_REGIONS[key], per[0], per[1], round(vals[c] * 1000), 'units',
+                            quote, page, STLA_DEF[metric], 'code'))
+        i = j
+  return (rows, unknown) if found else None
+
+
+def _cm_period(m: re.Match, ytd_month: int | None) -> tuple[str, str] | None:
+  kind, year = m[1], f'20{m[2]}'
+  if kind == 'YTD':
+    return ('ytd', f'{year}-{ytd_month}M') if ytd_month else None
+  if kind == 'FY':
+    return 'year', year
+  return ('half', f'{year}-{kind}') if kind[0] == 'H' else ('quarter', f'{year}-{kind}')
+
+
+def parse_stla_commercial(pages: list[tuple[int | None, str]]) -> tuple[list[Row], list[str]] | None:
+  """발표자료 쪽들 → (권역 시장 점유율 행, 처음 보는 권역). 「KEY COMMERCIAL METRICS」 표가 없으면 None."""
+  rows: list[Row] = []
+  unknown: list[str] = []
+  found = False
+  for page, text in pages:
+    lines = _lines(text)
+    head = next((hm for x in lines if (hm := _CM_HEAD.fullmatch(re.sub(r'\s+', '', x).upper()))), None)
+    if head is None or 'STLA Market Share' not in lines:
+      continue
+    ytd_month = _MONTH3.get((head[3] or '')[:3])
+    g0 = lines.index('STLA Market Share')
+    groups = g0
+    while groups > 0 and lines[groups - 1].startswith('STLA'):
+      groups -= 1
+    share_group = g0 - groups
+    i = g0 + 1
+    while i < len(lines) and lines[i].startswith('STLA'):
+      i += 1
+    n_groups = i - groups
+    cols = []
+    while i < len(lines) and (_CM_COL.fullmatch(lines[i]) or lines[i].startswith('Δ')):
+      cols.append(lines[i])
+      i += 1
+    if not cols or len(cols) % n_groups:
+      continue
+    per_group = len(cols) // n_groups
+    pm = [_CM_COL.fullmatch(c) for c in cols[share_group * per_group:(share_group + 1) * per_group]]
+    pers = [_cm_period(m, ytd_month) if m else None for m in pm]
+    found = True
+    while i < len(lines):
+      label, cells = lines[i], lines[i + 1:i + 1 + len(cols)]
+      if len(cells) < len(cols) or not all(_CM_CELL.fullmatch(c) for c in cells):
+        break   # 표 끝(「000 units」)
+      i += 1 + len(cols)
+      if label in _STLA_SKIP:
         continue
-      seen.add(m[1])
-      rows.append(Row('share', 'market_share', m[1], STLA_SHARE_KO[m[1]], main[0], main[1], float(m[2]), 'share_pct',
-                      m[0], None, STLA_SHARE_DEF, 'code'))
-  return rows, unknown
+      if label not in STLA_SHARE_KO:
+        unknown.append(label)
+        continue
+      for k, per in enumerate(pers):
+        c = share_group * per_group + k
+        sm = _CM_SHARE.fullmatch(cells[c])
+        if per is None or not sm:
+          continue
+        quote = ' '.join([label] + cells[:c + 1])
+        rows.append(Row('share', 'market_share', label, STLA_SHARE_KO[label], per[0], per[1], float(sm[1]), 'share_pct',
+                        quote, page, STLA_SHARE_DEF, 'code'))
+  return (rows, unknown) if found else None
+
+
+def parse_stellantis(doc: dict, content) -> tuple[list[Row], list[str]] | object:
+  """팩트시트 → 출하 · 실적 발표자료 → 점유율 · 그 밖(EDGAR 6-K 전부 · Investor Day) → STAMP_ONLY.
+  팩트시트에 출하 표가 없으면 ([], [])(꼴이 바뀜 — 수집기가 경고하고 표식을 안 찍는다) · 발표자료에 표가 없으면 STAMP_ONLY."""
+  dt = doc.get('doc_type')
+  if dt == 'fact_sheet':
+    return parse_stla_factsheet(_pdf_pages(content)) or ([], [])
+  if dt == 'presentation':
+    return parse_stla_commercial(_pdf_pages(content)) or STAMP_ONLY
+  return STAMP_ONLY
 
 
 # ── 폴라리스 ────────────────────────────────────────────────────────────────
