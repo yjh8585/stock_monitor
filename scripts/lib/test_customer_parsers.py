@@ -378,6 +378,15 @@ class StellantisIrFetchTests(unittest.TestCase):
         self.S.fetch(object(), self._doc(self.S.FACTSHEET_URL))
     self.assertTrue(scd.fetch_failure_is_warning(cm.exception))
 
+  def test_fetch_ir_non_pdf_is_error(self):
+    """IR 링크는 전부 PDF 다 — PDF 가 아닌 바이트(안내·차단 쪽 HTML)를 본문으로 요약하지 않는다(Codex 검토 2026-12-11)."""
+    from unittest import mock
+    from lib import ir_lists
+    page = b'<html><body>' + b'Access Denied. ' * 50 + b'</body></html>'
+    with mock.patch.object(ir_lists, 'playwright_download', return_value=page):
+      with self.assertRaises(ValueError):
+        self.S.fetch(object(), self._doc(self.S.FACTSHEET_URL))
+
 
 class GuidanceExtraTests(unittest.TestCase):
   """Task 9 — 지표 밖 연간 전망 6개(GM 4 · VW 2). 새 키 = eps_diluted · automotive_operating_cash_flow · special_items ·

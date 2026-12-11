@@ -127,7 +127,7 @@ def _fs_values(lines: list[str], i: int, n: int) -> list[float] | None:
 
 def parse_stla_factsheet(pages: list[tuple[int | None, str]]) -> tuple[list[Row], list[str]] | None:
   """팩트시트 쪽들 → (권역 출하 행, 처음 보는 권역·합계 불일치 이름). 출하 표가 어디에도 없으면 None.
-  검산: 블록마다 기간 칸별로 권역 합 ≈ 그룹 합계 줄(각 칸이 천 대 반올림이라 ±권역 수 × 0.5) — 안 맞는 칸은 그 블록 전체를 버린다."""
+  검산: 블록마다 기간 칸별로 권역 합 ≈ 그룹 합계 줄(각 칸이 천 대 반올림이라 ±권역 수 × 0.5) — 안 맞는 «기간 칸»만 그 블록에서 버리고 unknown 에 「합계 불일치」로 알린다(다른 칸은 싣는다)."""
   rows: list[Row] = []
   unknown: list[str] = []
   found = False
@@ -481,7 +481,9 @@ def parse_vw(doc: dict, content) -> tuple[list[Row], list[str]] | None:
 PARSERS = {'STLA': parse_stellantis, 'PII': parse_polaris, 'P911.DE': parse_porsche, 'VOW3.DE': parse_vw}
 # 요약 대상 밖(c_materials 없음)이지만 코드 파서가 읽는 문서 종류 — 수집기 load_targets 가 따로 집는다.
 # 이 종류에서 parse 가 None(서식 없음)이면 API 로 넘기지 않는다(요약 재료가 없어 읽을 쪽을 모른다).
-CODE_ONLY_TYPES = {'VOW3.DE': ('sales_release',)}
+# 스텔란티스 팩트시트 — 요약(정기 API)이 c_materials 를 비워도 출하 분해가 빠지지 않게(Codex·오퍼스 검토 2026-12-11).
+# 발표자료는 점유율 표 없는 판이 있어 넣지 않는다(표 없는 코드 전용 문서는 1년 동안 매일 다시 받는다 — 15MB · 차단 위험).
+CODE_ONLY_TYPES = {'VOW3.DE': ('sales_release',), 'STLA': ('fact_sheet',)}
 
 
 def parse(ticker: str, doc: dict, content) -> tuple[list[Row], list[str]] | None:

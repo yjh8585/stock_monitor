@@ -1956,7 +1956,50 @@ class StellantisListTest(unittest.TestCase):
     self.assertEqual(by['Stellantis-H12025-Results-Transcript.pdf']['published_at'], '2025-07-29')
     # 파일명 날짜가 있으면 그 날(속성은 2026_03_11)
     self.assertEqual(by['Stellantis-Q4-2024-Shipments-Pre-Close-Call-Transcript-20250116.pdf']['published_at'], '2025-01-16')
+    # 팩트시트·발표자료는 자기 날짜 속성이 맞다 — 확장 팩트시트는 FY 2025 묶음 안이지만 2026_03_26(오퍼스 검토 2026-12-11)
+    fs = 'Financial-Fact-Sheet-Expanded-Quarterly-Reporting-for-2025-and-Segment-Reclassification-for-2025-and-2024.pdf'
+    self.assertEqual(by[fs]['published_at'], '2026-03-26')
+    self.assertEqual(by['Financial-Fact-Sheet-FY-2025.pdf']['published_at'], '2026-02-26')
     self.assertTrue(all(r['published_at'] for r in by.values()))
+
+  def test_blocked_stops_later_downloads(self):
+    """403·429 를 한 번 받으면 같은 실행의 남은 스텔란티스 받기는 브라우저를 띄우지 않고 바로 같은 오류(재시도·우회 금지)."""
+    from unittest import mock
+    import requests
+    L._stla_reset_block()
+    try:
+      with mock.patch('playwright.sync_api.sync_playwright', side_effect=AssertionError('브라우저를 띄우면 안 된다')):
+        L._stla_blocked = 403
+        with self.assertRaises(requests.HTTPError) as cm:
+          L.playwright_download('https://www.stellantis.com/x.pdf')
+        self.assertEqual(cm.exception.response.status_code, 403)
+        with self.assertRaises(requests.HTTPError):
+          L.playwright_pages(['https://www.stellantis.com/y'])
+    finally:
+      L._stla_reset_block()
+
+  def test_block_recorded_from_page_status(self):
+    """자료실 쪽이 403 이면 그 상태를 기록한다(다음 받기가 위 갈래를 탄다) · 404 는 기록하지 않는다."""
+    from unittest import mock
+    import requests
+
+    def fake(status):
+      page = mock.MagicMock()
+      page.goto.return_value = mock.MagicMock(status=status)
+      p = mock.MagicMock()
+      p.chromium.launch.return_value.new_context.return_value.new_page.return_value = page
+      cm = mock.MagicMock()
+      cm.__enter__.return_value = p
+      return mock.patch('playwright.sync_api.sync_playwright', return_value=cm)
+
+    for status, blocked in ((403, 403), (429, 429), (404, None)):
+      L._stla_reset_block()
+      try:
+        with fake(status), self.assertRaises(requests.HTTPError):
+          L.playwright_download('https://www.stellantis.com/x.pdf')
+        self.assertEqual(L._stla_blocked, blocked)
+      finally:
+        L._stla_reset_block()
 
   def test_row_shape(self):
     rows = L.parse_stla_materials(_text('stla_materials.html')) + \

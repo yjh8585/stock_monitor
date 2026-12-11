@@ -1365,9 +1365,33 @@ def _http_error(status: int | None, url: str) -> requests.HTTPError:
   return requests.HTTPError(f'HTTP {status}', response=resp)
 
 
+# 스텔란티스(Akamai)가 이 실행에서 막았나 — 401·403·429 를 한 번 받으면 같은 프로세스의 남은 받기는 브라우저를 띄우지 않고
+# 같은 오류로 끝낸다(외부 수집 차단 규칙 「즉시 멈춤 · 우회·재시도 금지」 · 소급 15편째 403 실측 2026-12-11 · 오퍼스 검토).
+_stla_blocked: int | None = None
+_STLA_STOP_HTTP = BLOCKED_HTTP + (429,)
+
+
+def _stla_reset_block():
+  global _stla_blocked
+  _stla_blocked = None
+
+
+def _stla_fail(status: int | None, url: str) -> requests.HTTPError:
+  global _stla_blocked
+  if status in _STLA_STOP_HTTP:
+    _stla_blocked = status
+  return _http_error(status, url)
+
+
+def _stla_check_block(url: str):
+  if _stla_blocked is not None:
+    raise _http_error(_stla_blocked, url)
+
+
 def playwright_pages(urls: list[str]) -> list[str]:
   """헤드리스 Playwright(시스템 캐시 chromium) 브라우저 하나로 쪽 HTML 들. 응답이 없거나 4xx·5xx 면 requests.HTTPError
-  — 403·429 를 다시 두드리지 않는다(외부 수집 차단 규칙 · 재시도 없음)."""
+  — 403·429 를 다시 두드리지 않는다(외부 수집 차단 규칙 · 재시도 없음 · 한 번 막히면 이 실행의 남은 받기도 멈춘다)."""
+  _stla_check_block(urls[0] if urls else '')
   from playwright.sync_api import sync_playwright
   out = []
   with sync_playwright() as p:
@@ -1378,7 +1402,7 @@ def playwright_pages(urls: list[str]) -> list[str]:
         resp = page.goto(u, wait_until='domcontentloaded', timeout=60_000)
         status = resp.status if resp else None
         if status is None or status >= 400:
-          raise _http_error(status, u)
+          raise _stla_fail(status, u)
         out.append(page.content())
     finally:
       browser.close()
@@ -1389,6 +1413,7 @@ def playwright_download(url: str) -> bytes:
   """스텔란티스 IR PDF 한 편 — 자료실 쪽을 먼저 연 뒤(쿠키) PDF 주소로 가면 브라우저가 «내려받기»로 받는다
   (2026-12-11 실측 15.6MB · requests 로는 403). 쪽이 열려 버리면(403 안내 쪽 등) 그 상태로 requests.HTTPError ·
   MAX_IR_BYTES 를 넘으면 TooLarge(요약기가 큰 PDF 경로로 넘긴다)."""
+  _stla_check_block(url)
   from playwright.sync_api import Error as PlaywrightError, sync_playwright
   with sync_playwright() as p:
     browser = p.chromium.launch(headless=True)
@@ -1396,7 +1421,7 @@ def playwright_download(url: str) -> bytes:
       page = browser.new_context(user_agent=BROWSER_UA, accept_downloads=True).new_page()
       first = page.goto(STLA_MATERIALS, wait_until='domcontentloaded', timeout=60_000)
       if first is None or first.status >= 400:
-        raise _http_error(first.status if first else None, STLA_MATERIALS)
+        raise _stla_fail(first.status if first else None, STLA_MATERIALS)
       with page.expect_download(timeout=120_000) as info:
         try:
           resp = page.goto(url, timeout=120_000)
@@ -1405,7 +1430,7 @@ def playwright_download(url: str) -> bytes:
             raise
           resp = None
         if resp is not None:   # 내려받기가 아니라 쪽이 열렸다 — 본문은 읽지 않는다
-          raise _http_error(resp.status, url)
+          raise _stla_fail(resp.status, url)
       path = info.value.path()
       size = os.path.getsize(path)
       if size > MAX_IR_BYTES:
@@ -1439,8 +1464,9 @@ def _stla_classify(title: str) -> tuple[str, str]:
 
 def parse_stla_materials(html: str) -> list[dict]:
   """분기 실적 자료실 → 행(PDF 링크만 — 보도자료 쪽·웹캐스트 링크는 버린다). 묶음 = 다른 `<ul>` 을 품지 않은 `<ul>`(한 회차).
-  날짜: 파일명 YYYYMMDD → 같은 묶음 발표자료의 날짜 속성(행사일) → 링크 자신의 날짜 속성. 녹취록·옛 프리클로즈 콜은
-  속성이 «올린 날»이라(H1 2025 녹취록 2026_02_04 · 2026-12-11 실물) 발표자료 날을 먼저 쓴다."""
+  날짜: 파일명 YYYYMMDD → (발표자료·팩트시트면) 링크 자신의 날짜 속성 → 같은 묶음 발표자료의 날짜 속성(행사일) → 자기 속성.
+  녹취록·옛 프리클로즈 콜은 속성이 «올린 날»이라(H1 2025 녹취록 2026_02_04 · 2026-12-11 실물) 발표자료 날을 먼저 쓴다.
+  발표자료·팩트시트는 자기 속성이 맞다 — 한 묶음에 회차가 섞인다(FY 2025 묶음의 확장 팩트시트 = 2026_03_26 · 오퍼스 검토)."""
   soup = BeautifulSoup(html, 'html.parser')
   rows, seen = [], set()
   for ul in soup.find_all('ul'):
@@ -1456,7 +1482,9 @@ def parse_stla_materials(html: str) -> list[dict]:
       seen.add(url)
       title = a.get_text(' ', strip=True)
       doc_type, form = _stla_classify(title)
-      rows.append(_row(doc_type, title, url, _stla_file_date(url) or pres or _stla_ga_date(a), form))
+      own = _stla_ga_date(a)
+      first = own if doc_type in ('presentation', 'fact_sheet') else None
+      rows.append(_row(doc_type, title, url, _stla_file_date(url) or first or pres or own, form))
   return rows
 
 

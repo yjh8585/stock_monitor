@@ -99,16 +99,17 @@ def wants(doc: Doc) -> bool:
 def fetch(session, doc: Doc) -> Content:
   """🔴 모듈 단위 훅 — 스텔란티스의 «모든» 문서가 여기로 온다(숫자 수집기·요약기 공통 doc_content). EDGAR 는 기본 받기 그대로.
   IR(stellantis.com)은 Akamai 가 requests 를 403 으로 막아 헤드리스 Playwright 내려받기(ir_lists.playwright_download)로.
-  실패는 lib 의 분류 예외(403 = requests.HTTPError · 상한 초과 = TooLarge)."""
+  실패는 lib 의 분류 예외(403 = requests.HTTPError · 상한 초과 = TooLarge). IR 링크는 전부 PDF 라 PDF 가 아니면 ValueError
+  — 안내·차단 쪽 HTML 을 본문으로 요약하지 않는다(Codex 검토 2026-12-11)."""
   if doc.source != 'ir':
     from collect_customer_numbers import fetch_content   # 늦게 — 그 파일은 __main__ 으로 돈다(gm.fetch 와 같은 꼴)
     return fetch_content(session, doc)[0]
   from lib import ir_lists
-  from lib.doc_text import html_to_text, pdf_text
+  from lib.doc_text import pdf_text
   b = ir_lists.playwright_download(doc.url)
-  if b[:5] == b'%PDF-':
-    return Content(pdf_text(b), [], b)
-  return Content(html_to_text(b.decode('utf-8', errors='replace')), [], b)
+  if b[:5] != b'%PDF-':
+    raise ValueError(f'PDF 아님({len(b):,}바이트)')
+  return Content(pdf_text(b), [], b)
 
 
 def llm_wants(doc: Doc, result: ParseResult) -> bool:

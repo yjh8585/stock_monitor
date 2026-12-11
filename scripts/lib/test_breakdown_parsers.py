@@ -210,6 +210,12 @@ class StellantisTest(unittest.TestCase):
   """2026-12-11 출처 교체(사용자 선택 S5·S6) — 출하 = IR 팩트시트 2쪽 시계열 · 점유율 = IR 발표자료 「KEY COMMERCIAL METRICS」 ·
   EDGAR 6-K 는 표식만(STAMP_ONLY). 표본은 쪽 글자층 줄 그대로라 인용 대조(verify)도 같은 글로 본다."""
 
+  def test_factsheet_is_code_only(self):
+    """팩트시트는 요약이 C 재료를 비워 둬도 코드가 읽는다 — 정기 API 요약이 c_materials 를 빠뜨리면 출하 분해가 조용히
+    빠지던 구멍(Codex·오퍼스 검토 2026-12-11). 발표자료는 표 없는 판이 많아(매일 다시 받기) 넣지 않는다."""
+    self.assertIn('fact_sheet', bd.CODE_ONLY_TYPES.get('STLA', ()))
+    self.assertNotIn('presentation', bd.CODE_ONLY_TYPES.get('STLA', ()))
+
   def test_factsheet_shipments(self):
     rows, unknown = bd.parse_stla_factsheet([(2, STLA_FS_Q3_2026)])
     got = {(r.metric, r.label_raw, r.period): r.value for r in rows}
