@@ -124,6 +124,12 @@ jobs:
           python -m playwright install --with-deps chromium
           python -c "import sys; from lib.ir_lists import probe_gm; sys.exit(probe_gm())"
 
+      # 스텔란티스 IR(stellantis.com)은 Akamai 가 requests 를 403 으로 막아 목록·PDF 받기를 헤드리스 Playwright 로 한다
+      # (계획 2026-12-11-customers-stellantis-ir · 같은 사이트를 collect-stellantis-shipments-ir.yml 도 Playwright 로 연다).
+      - name: Playwright 브라우저(스텔란티스)
+        if: ${{ !cancelled() && steps.deps.outcome == 'success' && matrix.ticker == 'STLA' }}
+        run: python -m playwright install --with-deps chromium
+
       # 아래 두 step 은 앞 step 이 실패해도 돈다(!cancelled) — 시험 실패가 수집을, 목록 실패가 이미 쌓인 문서의 숫자를 막지 않게.
       # GM IR 은 실제 Chrome 으로만 받힌다 — Chrome 이 없으면 GM 행이 사유 「Chrome 없음」 error 로 상태 표에 남는다(확인 줄은 실패로 만들지 않는다)
       - name: 문서 목록
