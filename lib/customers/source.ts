@@ -26,7 +26,13 @@ import {
   type ModelMonthRow,
   type ModelQuarterTable,
 } from './volume';
-import { buildBreakdown, type BreakdownRow, type BreakdownTab } from './breakdown';
+import {
+  buildBreakdown,
+  keepLatestDoc,
+  LATEST_DOC_TICKERS,
+  type BreakdownRow,
+  type BreakdownTab,
+} from './breakdown';
 import { buildSegments, dropAmountSales, type SegmentRow, type SegmentTab } from './segments';
 import { revenueKrw, type RateRow } from './krw';
 import { guidanceSignal, type SignalColor } from './signals';
@@ -843,7 +849,12 @@ export async function getCustomerIr(slug: string): Promise<CustomerIr | null> {
     docSummaries,
     newsWeeks,
     // S7 — 새 절에 매출 차트가 그려지는 탭과 짝인 기존 탭에서만 금액 매출을 뺀다(같은 숫자가 두 절에 뜨지 않게 · 짝 = segments.ts S7_PAIR).
-    breakdown: buildBreakdown(dropAmountSales(breakdownRows, segments)),
+    // 재분류한 회사(LATEST_DOC_TICKERS)는 같은 기간이면 최신 문서 값만 — 옛 기준 판이 구분 수로 이기지 않게.
+    breakdown: buildBreakdown(
+      LATEST_DOC_TICKERS.has(company.ticker ?? '')
+        ? keepLatestDoc(dropAmountSales(breakdownRows, segments))
+        : dropAmountSales(breakdownRows, segments)
+    ),
     segments,
   };
 }

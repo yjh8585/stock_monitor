@@ -3,6 +3,7 @@ import {
   breakdownPeriodLabel,
   buildBreakdown,
   dropSubLabels,
+  keepLatestDoc,
   periodSortKey,
   pickGrain,
   type BreakdownRow,
@@ -77,6 +78,52 @@ describe('dropSubLabels — 상위 라벨이 있으면 하위를 뺀다', () => 
       row({ label_raw: 'VF 8 Plus', value: 7_000 }),
     ];
     expect(dropSubLabels(rs).map((r) => r.label_raw)).toEqual(['VF 8', 'VF 8 Plus']);
+  });
+});
+
+describe('keepLatestDoc — 재분류한 회사는 같은 기간이면 최신 문서 값만', () => {
+  // 옛 판(당시 기준 · 구분 3개)과 새 판(재분류 · 구분 2개)이 같은 분기를 낸다 — 기본 규칙(구분 많은 문서)이면 옛 판이 이긴다.
+  const old = (o: Partial<BreakdownRow>) =>
+    row({ document_id: 10, published_at: '2025-04-30', period: '2025-Q1', ...o });
+  const neu = (o: Partial<BreakdownRow>) =>
+    row({ document_id: 20, published_at: '2026-10-28', period: '2025-Q1', ...o });
+  const rows = [
+    old({ value: 100_000 }),
+    old({ label_raw: 'Europe', label_ko: '유럽', value: 50_000 }),
+    old({ label_raw: 'Luxury', label_ko: '럭셔리', value: 2_000 }),
+    old({ period: '2024-Q4', value: 90_000 }),
+    neu({ value: 101_000 }),
+    neu({ label_raw: 'Europe', label_ko: '유럽', value: 51_000 }),
+  ];
+
+  it('겹치는 기간은 최신 문서 행만 남기고 옛 판에만 있는 기간은 둔다', () => {
+    const kept = keepLatestDoc(rows);
+    expect(kept.filter((r) => r.period === '2025-Q1').map((r) => [r.document_id, r.value])).toEqual(
+      [
+        [20, 101_000],
+        [20, 51_000],
+      ]
+    );
+    expect(kept.filter((r) => r.period === '2024-Q4').map((r) => r.document_id)).toEqual([10]);
+  });
+
+  it('지표·단위·기간 꼴이 다르면 서로 가리지 않는다', () => {
+    const kept = keepLatestDoc([
+      old({ metric: 'shipments_combined' }),
+      neu({ metric: 'shipments_consolidated' }),
+      old({ period_grain: 'half', period: '2025-H1' }),
+      neu({ period_grain: 'quarter', period: '2025-Q2' }),
+    ]);
+    expect(kept).toHaveLength(4);
+  });
+
+  it('거르지 않으면 기본 규칙(구분 많은 옛 판) 그대로 — 다른 회사 회귀 방지', () => {
+    const [tab] = buildBreakdown(rows);
+    const q = tab.charts[0].views[0].data.find((p) => p.period_label === '25Q1');
+    expect(q?.regions).toEqual({ 북미: 100, 유럽: 50, 럭셔리: 2 });
+    const [tab2] = buildBreakdown(keepLatestDoc(rows));
+    const q2 = tab2.charts[0].views[0].data.find((p) => p.period_label === '25Q1');
+    expect(q2?.regions).toEqual({ 북미: 101, 유럽: 51 });
   });
 });
 

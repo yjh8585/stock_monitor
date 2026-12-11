@@ -246,6 +246,23 @@ export function dropSubLabels(rows: BreakdownRow[]): BreakdownRow[] {
   return rows.filter((r) => !drop.has(r));
 }
 
+/** 지난 기간을 새 기준으로 다시 낸 회사 — 같은 기간이면 «최신 문서» 값만(기본 규칙은 구분이 많은 문서).
+ *  스텔란티스: 2026 부문 재분류로 최신 팩트시트가 2024·2025 를 마세라티를 권역에 합친 값으로 다시 냈다 — 옛 판은 마세라티가
+ *  따로라 구분이 하나 많아 기본 규칙이면 옛 기준이 뜬다(사용자 선택 2026-12-11 「최신 재분류 기준으로 통일」). */
+export const LATEST_DOC_TICKERS: ReadonlySet<string> = new Set(['STLA']);
+
+/** (종류·지표·단위·기간 꼴·기간)마다 가장 최신 문서의 행만 남긴다. */
+export function keepLatestDoc(rows: BreakdownRow[]): BreakdownRow[] {
+  const keyOf = (r: BreakdownRow) =>
+    `${r.kind}|${r.metric}|${r.unit}|${r.period_grain}|${r.period}`;
+  const latest = new Map<string, BreakdownRow>();
+  for (const r of rows) {
+    const cur = latest.get(keyOf(r));
+    if (!cur || newer(r, cur)) latest.set(keyOf(r), r);
+  }
+  return rows.filter((r) => latest.get(keyOf(r))?.document_id === r.document_id);
+}
+
 const CHART_PERIODS = 12;
 
 type Picked = Map<string, BreakdownRow[]>;
