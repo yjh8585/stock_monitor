@@ -289,6 +289,14 @@ class StellantisTest(unittest.TestCase):
     rows, _ = bd.parse_stla_commercial([(24, text)])
     self.assertEqual({(r.period_grain, r.period) for r in rows}, {('ytd', '2026-9M'), ('ytd', '2025-9M')})
 
+  def test_commercial_zero_change_cell(self):
+    # Q1 2026 판 실물(2026-12-12) — 중동·아프리카 증감 칸이 「-%」(변화 없음)라 거기서 표가 끝난 것으로 읽어 4행만 냈다
+    text = STLA_PRES_Q3_2026_P23.replace('(22)%', '-%')   # 중동·아프리카 판매 증감 두 칸
+    self.assertIn('-%', text)
+    rows, unknown = bd.parse_stla_commercial([(23, text)])
+    self.assertEqual(unknown, [])
+    self.assertEqual(len(rows), 10)
+
   def test_commercial_absent(self):
     self.assertIsNone(bd.parse_stla_commercial([(5, 'Market share gains in North America')]))
 

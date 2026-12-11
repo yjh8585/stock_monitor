@@ -80,7 +80,8 @@ def _lines(text: str) -> list[str]:
 #  - 발표자료: 머리 「Q 3  2 0 2 6  K E Y  C O M M E R C I A L  M E T R I C S」(글자 사이 띄움 · YTD 쪽은 「S E P T  Y T D …」) →
 #    묶음 머리 4줄(STLA Combined Sales · STLA Market Share · STLA + LPM Combined Sales* · STLA + LPM Market Share*) → 기간 칸
 #    (Q3 '26 · Q3 '25 · Δ) × 4 → 권역 줄 + 12칸 … → Total. 점유율은 둘째 묶음(리프모터 제외 값)의 이번·전년 칸(결정 C7 — 둘 다).
-#    2025 판 발표자료엔 이 표가 없다(점유율이 문장뿐) → STAMP_ONLY.
+#    2024~2025 판(머리에 연도가 없다 — 「Q1 KEY COMMERCIAL METRICS」·「FULL YEAR …」·「H2 …」·「YTD …」)에도 표는 있지만 글자층이
+#    열 순서로 뒤섞여(권역 이름과 점유율 짝이 떨어져 있다 · 2026-12-12 실물 9편) 이 파서는 읽지 않는다 → STAMP_ONLY.
 STLA_REGIONS = {
   'NORTH AMERICA': '북미',
   'ENLARGED EUROPE': '확대 유럽',
@@ -105,7 +106,7 @@ _FS_BLOCK = re.compile(r'(Combined|Consolidated) shipments\b.*\(000 units\)', re
 _FS_UNITS = re.compile(r'\s*\(000 units\)$')
 _CM_HEAD = re.compile(r'(?:Q([1-4])|H([12])|([A-Z]{3,5})YTD)(20\d\d)KEYCOMMERCIALMETRICS')
 _CM_COL = re.compile(r"(Q[1-4]|H[12]|FY|YTD) '(\d\d)")
-_CM_CELL = re.compile(r'[+-]?\(?\d[\d,]*(?:\.\d+)?\)?\s*%?(?:\s*bps)?|-|—|n\.?m\.?', re.I)
+_CM_CELL = re.compile(r'[+-]?\(?\d[\d,]*(?:\.\d+)?\)?\s*%?(?:\s*bps)?|-%?|—|n\.?m\.?', re.I)   # 「-%」 = 증감 0(Q1 2026 판)
 _CM_SHARE = re.compile(r'(\d{1,2}(?:\.\d{1,2})?)%')
 _MONTH3 = {m: i + 1 for i, m in enumerate(('JAN', 'FEB', 'MAR', 'APR', 'MAY', 'JUN', 'JUL', 'AUG', 'SEP', 'OCT', 'NOV',
                                            'DEC'))}
