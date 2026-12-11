@@ -1342,6 +1342,148 @@ def fetch_rivian(session: requests.Session, since: str) -> list[dict]:
   return parse_rivian(*(_next_data(_fetch(session, u).text) for u in (RIVN_INVESTORS, RIVN_EVENTS)))
 
 
+# ── 스텔란티스(Akamai — requests·curl 403 · 헤드리스 Playwright 는 200 · 2026-11-09·12-11 실측) ─────────
+# 분기 실적 자료실 한 쪽(회차마다 `<ul>` 하나 · 발표자료·콜 녹취록·팩트시트 PDF) + 투자자 첫 쪽에서 찾은 Investor Day 쪽.
+# PDF 도 같은 사이트라 받기는 playwright_download(아래) — 수집 계획 docs/plans/2026-12-11-customers-stellantis-ir.md.
+
+STLA_BASE = 'https://www.stellantis.com'
+STLA_MATERIALS = f'{STLA_BASE}/en/investors/reporting/quarterly-results-materials'
+STLA_INVESTORS = f'{STLA_BASE}/en/investors'
+_STLA_FILE_DATE = re.compile(r'-(20\d{2})(\d{2})(\d{2})\.pdf$', re.I)   # 파일명 끝 날짜(프리클로즈 콜·예비 실적)
+_STLA_GA_DATE = re.compile(r'^(20\d{2})_(\d{2})_(\d{2})$')               # data-ga-event 6번째 칸(올린 날 — 대개 행사일)
+_STLA_EVENT_DATE = re.compile(r'\b(January|February|March|April|May|June|July|August|September|October|November|'
+                              r'December) (\d{1,2}), (20\d{2})\b')
+_STLA_IDAY_PATH = re.compile(r'^/en/investors/events/[^/?#]*investor-day[^/?#]*$')
+_MONTHS = ('January', 'February', 'March', 'April', 'May', 'June', 'July', 'August', 'September', 'October',
+           'November', 'December')
+
+
+def _http_error(status: int | None, url: str) -> requests.HTTPError:
+  """브라우저 응답 상태 → requests.HTTPError(수집기의 차단 분류 BLOCKED_HTTP·http_status 가 알아듣는 꼴)."""
+  resp = requests.Response()
+  resp.status_code, resp.url = status, url
+  return requests.HTTPError(f'HTTP {status}', response=resp)
+
+
+def playwright_pages(urls: list[str]) -> list[str]:
+  """헤드리스 Playwright(시스템 캐시 chromium) 브라우저 하나로 쪽 HTML 들. 응답이 없거나 4xx·5xx 면 requests.HTTPError
+  — 403·429 를 다시 두드리지 않는다(외부 수집 차단 규칙 · 재시도 없음)."""
+  from playwright.sync_api import sync_playwright
+  out = []
+  with sync_playwright() as p:
+    browser = p.chromium.launch(headless=True)
+    try:
+      page = browser.new_context(user_agent=BROWSER_UA).new_page()
+      for u in urls:
+        resp = page.goto(u, wait_until='domcontentloaded', timeout=60_000)
+        status = resp.status if resp else None
+        if status is None or status >= 400:
+          raise _http_error(status, u)
+        out.append(page.content())
+    finally:
+      browser.close()
+  return out
+
+
+def _stla_ga_date(a) -> str | None:
+  parts = (a.get('data-ga-event') or '').split(';')
+  m = _STLA_GA_DATE.match(parts[5]) if len(parts) > 5 else None
+  return f'{m[1]}-{m[2]}-{m[3]}' if m else None
+
+
+def _stla_file_date(url: str) -> str | None:
+  m = _STLA_FILE_DATE.search(url)
+  return f'{m[1]}-{m[2]}-{m[3]}' if m else None
+
+
+def _stla_classify(title: str) -> tuple[str, str]:
+  if re.search(r'\bTranscript\b', title, re.I):
+    return 'ir_event', 'call-transcript'
+  if re.search(r'\bFact Sheet\b', title, re.I):
+    return 'fact_sheet', 'fact-sheet'
+  if re.search(r'\bPresentation\b', title, re.I):
+    return 'presentation', 'results-presentation'
+  return 'other', 'document'   # 새 꼴 — 버리지 않고 목록엔 싣는다(요약 대상 밖)
+
+
+def parse_stla_materials(html: str) -> list[dict]:
+  """분기 실적 자료실 → 행(PDF 링크만 — 보도자료 쪽·웹캐스트 링크는 버린다). 묶음 = 다른 `<ul>` 을 품지 않은 `<ul>`(한 회차).
+  날짜: 파일명 YYYYMMDD → 같은 묶음 발표자료의 날짜 속성(행사일) → 링크 자신의 날짜 속성. 녹취록·옛 프리클로즈 콜은
+  속성이 «올린 날»이라(H1 2025 녹취록 2026_02_04 · 2026-12-11 실물) 발표자료 날을 먼저 쓴다."""
+  soup = BeautifulSoup(html, 'html.parser')
+  rows, seen = [], set()
+  for ul in soup.find_all('ul'):
+    if ul.find('ul'):
+      continue
+    links = [a for a in ul.find_all('a', href=True) if urlsplit(a['href']).path.lower().endswith('.pdf')]
+    pres = next((d for a in links if _stla_classify(a.get_text(' ', strip=True))[0] == 'presentation'
+                 and (d := _stla_ga_date(a))), None)
+    for a in links:
+      url = urljoin(STLA_BASE, a['href'])
+      if url in seen:
+        continue
+      seen.add(url)
+      title = a.get_text(' ', strip=True)
+      doc_type, form = _stla_classify(title)
+      rows.append(_row(doc_type, title, url, _stla_file_date(url) or pres or _stla_ga_date(a), form))
+  return rows
+
+
+def stla_investor_day_links(html: str) -> list[str]:
+  """투자자 첫 쪽 → Investor Day 행사 쪽 주소들(연도마다 새 쪽이 생긴다 — 이름을 박지 않고 경로 꼴로 찾는다)."""
+  out = []
+  for a in BeautifulSoup(html, 'html.parser').find_all('a', href=True):
+    path = urlsplit(urljoin(STLA_BASE, a['href'])).path
+    if path.endswith('.html'):
+      path = path[:-5]
+    if _STLA_IDAY_PATH.match(path) and STLA_BASE + path not in out:
+      out.append(STLA_BASE + path)
+  return out
+
+
+def parse_stla_investor_day(html: str) -> list[dict]:
+  """Investor Day 쪽 → 세션별 발표(investor_day)·녹취록(ir_event). 「(Full)」 묶음(전체본)과 zip 은 뺀다(세션과 중복).
+  제목 = 「Investor Day 2026 — <세션>」(링크 글은 「Download Presentation」뿐) · 날짜 = 쪽 본문의 행사일(「May 21, 2026」)."""
+  soup = BeautifulSoup(html, 'html.parser')
+  h1 = soup.find('h1')
+  event = re.sub(r'^Stellantis\s+', '', h1.get_text(' ', strip=True)) if h1 else 'Investor Day'
+  year = re.search(r'20\d{2}', event)
+  form = f'investor-day-{year[0]}' if year else 'investor-day'
+  m = _STLA_EVENT_DATE.search(soup.get_text(' '))
+  day = f'{m[3]}-{_MONTHS.index(m[1]) + 1:02d}-{int(m[2]):02d}' if m else None
+  rows, seen = [], set()
+  for head in soup.select('span.doc-toggle-header'):
+    session = head.get_text(' ', strip=True)
+    box = head.find_parent('li')
+    if '(Full)' in session or box is None:
+      continue
+    for a in box.find_all('a', href=True):
+      url = urljoin(STLA_BASE, a['href'])
+      if not urlsplit(url).path.lower().endswith('.pdf') or url in seen:
+        continue
+      seen.add(url)
+      if '/transcript/' in url.lower():
+        rows.append(_row('ir_event', f'{event} — {session} (Transcript)', url, day, 'investor-day-transcript'))
+      else:
+        rows.append(_row('investor_day', f'{event} — {session}', url, day, form))
+  return rows
+
+
+def fetch_stla(session: requests.Session, since: str) -> list[dict]:
+  """자료실 + 투자자 첫 쪽(같은 브라우저) → Investor Day 쪽들. session 은 쓰지 않는다(Akamai 가 requests 를 막는다)."""
+  materials, investors = playwright_pages([STLA_MATERIALS, STLA_INVESTORS])
+  rows = _need('스텔란티스 분기 실적 자료실', parse_stla_materials(materials))
+  links = stla_investor_day_links(investors)
+  for html in (playwright_pages(links) if links else []):
+    rows += parse_stla_investor_day(html)
+  out, seen = [], set()
+  for r in rows:
+    if r['url'] not in seen:
+      seen.add(r['url'])
+      out.append(r)
+  return out
+
+
 # ── 실제 Chrome(CDP) 받기 — GM IR(Akamai) 전용 ────────────────────────────────
 # 2026-11-10 실측(조사 ir_us.md): requests·curl·Playwright 자체 HTTP(page.request)는 403(TLS 지문) · Playwright 의
 # channel="chrome" 은 이 PC 에서 띄우지도 못했다. 「실제 Chrome + --headless=new + 일반 UA + 페이지 안 fetch()」만 200.
@@ -1706,6 +1848,7 @@ IR_LISTS: dict[str, Callable[[requests.Session, str], list[dict]]] = {
   'VFS': fetch_vinfast,
   'RIVN': fetch_rivian,
   'GM': fetch_gm,
+  'STLA': fetch_stla,
 }
 
 # customer_earnings_dates 행({'period','event_date','quote','source','source_ref','url'}) — 문서가 아니다.

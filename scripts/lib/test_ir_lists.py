@@ -1924,5 +1924,77 @@ class DartReportedDatesTest(unittest.TestCase):
     self.assertIsNone(ccd.original_filing(corr, [p for p in pool if p['id'] != 1], '2026-11-04'))  # 정정본만
 
 
+class StellantisListTest(unittest.TestCase):
+  """스텔란티스 IR 자료실(2026-12-11 실물 · Playwright 로만 열린다) — 분기 실적 자료실 + Investor Day 쪽."""
+
+  def _mat(self):
+    return {r['url'].rsplit('/', 1)[-1]: r for r in L.parse_stla_materials(_text('stla_materials.html'))}
+
+  def test_materials_must_hit(self):
+    by = self._mat()
+    self.assertEqual(len(by), 37)
+    pres = by['Stellantis-Q3-2026-Financial-Results-Presentation.pdf']
+    self.assertEqual((pres['doc_type'], pres['form'], pres['published_at']), ('presentation', 'results-presentation', '2026-10-28'))
+    self.assertEqual(pres['title'], 'Q3 2026 Results Presentation')
+    self.assertEqual(by['Stellantis-Financial-Fact-Sheet-Q3-2026.pdf']['doc_type'], 'fact_sheet')
+    self.assertEqual(by['Stellantis-Q3-2026-Financial-Results-Call-Transcript.pdf']['doc_type'], 'ir_event')
+    self.assertEqual(by['Stellantis-Q3-2026-Financial-Results-Call-Transcript.pdf']['form'], 'call-transcript')
+    self.assertEqual(by['Stellantis-Q32025-Shipments-and-Revenues-Presentation.pdf']['doc_type'], 'presentation')
+    prelim = by['Stellantis-Preliminary-Financial-Results-H22025-Presentation-20260206.pdf']
+    self.assertEqual((prelim['doc_type'], prelim['published_at']), ('presentation', '2026-02-06'))
+    self.assertEqual(sum(r['doc_type'] == 'presentation' for r in by.values()), 12)
+    self.assertEqual(sum(r['doc_type'] == 'fact_sheet' for r in by.values()), 11)
+
+  def test_materials_must_miss(self):
+    rows = L.parse_stla_materials(_text('stla_materials.html'))
+    self.assertTrue(all(r['url'].lower().endswith('.pdf') for r in rows))   # 보도자료 쪽·웹캐스트 링크는 빠진다
+    self.assertFalse(any('Webcast' in r['title'] or 'Press Release' in r['title'] for r in rows))
+
+  def test_materials_date_from_block(self):
+    by = self._mat()
+    # 녹취록 링크의 날짜 속성은 올린 날(2026_02_04)이다 — 같은 묶음 발표자료 날(행사일)을 쓴다
+    self.assertEqual(by['Stellantis-H12025-Results-Transcript.pdf']['published_at'], '2025-07-29')
+    # 파일명 날짜가 있으면 그 날(속성은 2026_03_11)
+    self.assertEqual(by['Stellantis-Q4-2024-Shipments-Pre-Close-Call-Transcript-20250116.pdf']['published_at'], '2025-01-16')
+    self.assertTrue(all(r['published_at'] for r in by.values()))
+
+  def test_row_shape(self):
+    rows = L.parse_stla_materials(_text('stla_materials.html')) + \
+      L.parse_stla_investor_day(_text('stla_investor_day_2026.html'))
+    for r in rows:
+      self.assertEqual(set(r), _ROW_KEYS, r['url'])
+      self.assertIn(r['doc_type'], _DOC_TYPES)
+      self.assertEqual(r['source'], 'ir')
+      self.assertTrue(r['url'].startswith('https://www.stellantis.com/content/dam/'))
+
+  def test_investor_day_links(self):
+    self.assertEqual(L.stla_investor_day_links(_text('stla_investors.html')),
+                     ['https://www.stellantis.com/en/investors/events/stellantis-investor-day-2026'])
+
+  def test_investor_day(self):
+    rows = L.parse_stla_investor_day(_text('stla_investor_day_2026.html'))
+    pres = [r for r in rows if r['doc_type'] == 'investor_day']
+    self.assertEqual(len(pres), 9)
+    self.assertEqual(len(rows), 20)   # 발표 9 + 녹취록 11(세션 9 + Closing · Q&A)
+    self.assertFalse(any('Full' in r['url'].rsplit('/', 1)[-1] for r in rows))
+    self.assertFalse(any(r['url'].lower().endswith('.zip') for r in rows))
+    self.assertTrue(all(r['published_at'] == '2026-05-21' for r in rows))
+    self.assertTrue(all(r['form'] in ('investor-day-2026', 'investor-day-transcript') for r in rows))
+    titles = {r['title'] for r in pres}
+    self.assertIn('Investor Day 2026 — Strategic Plan', titles)
+    self.assertIn('Investor Day 2026 — Asia Pacific', titles)
+    self.assertIn('Investor Day 2026 — Q&A Session (Transcript)', {r['title'] for r in rows})
+
+  def test_fetch_wiring(self):
+    pages = {L.STLA_MATERIALS: _text('stla_materials.html'), L.STLA_INVESTORS: _text('stla_investors.html'),
+             'https://www.stellantis.com/en/investors/events/stellantis-investor-day-2026':
+               _text('stla_investor_day_2026.html')}
+    with patch.object(L, 'playwright_pages', side_effect=lambda urls: [pages[u] for u in urls]):
+      rows = L.fetch_stla(None, '2024-01-01')
+    self.assertEqual(len(rows), 57)
+    self.assertEqual(len({r['url'] for r in rows}), 57)
+    self.assertIs(L.IR_LISTS['STLA'], L.fetch_stla)
+
+
 if __name__ == '__main__':
   unittest.main()
