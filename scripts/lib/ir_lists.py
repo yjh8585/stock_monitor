@@ -1385,6 +1385,37 @@ def playwright_pages(urls: list[str]) -> list[str]:
   return out
 
 
+def playwright_download(url: str) -> bytes:
+  """스텔란티스 IR PDF 한 편 — 자료실 쪽을 먼저 연 뒤(쿠키) PDF 주소로 가면 브라우저가 «내려받기»로 받는다
+  (2026-12-11 실측 15.6MB · requests 로는 403). 쪽이 열려 버리면(403 안내 쪽 등) 그 상태로 requests.HTTPError ·
+  MAX_IR_BYTES 를 넘으면 TooLarge(요약기가 큰 PDF 경로로 넘긴다)."""
+  from playwright.sync_api import Error as PlaywrightError, sync_playwright
+  with sync_playwright() as p:
+    browser = p.chromium.launch(headless=True)
+    try:
+      page = browser.new_context(user_agent=BROWSER_UA, accept_downloads=True).new_page()
+      first = page.goto(STLA_MATERIALS, wait_until='domcontentloaded', timeout=60_000)
+      if first is None or first.status >= 400:
+        raise _http_error(first.status if first else None, STLA_MATERIALS)
+      with page.expect_download(timeout=120_000) as info:
+        try:
+          resp = page.goto(url, timeout=120_000)
+        except PlaywrightError as e:
+          if 'Download is starting' not in str(e):
+            raise
+          resp = None
+        if resp is not None:   # 내려받기가 아니라 쪽이 열렸다 — 본문은 읽지 않는다
+          raise _http_error(resp.status, url)
+      path = info.value.path()
+      size = os.path.getsize(path)
+      if size > MAX_IR_BYTES:
+        raise TooLarge(size)
+      with open(path, 'rb') as f:
+        return f.read()
+    finally:
+      browser.close()
+
+
 def _stla_ga_date(a) -> str | None:
   parts = (a.get('data-ga-event') or '').split(';')
   m = _STLA_GA_DATE.match(parts[5]) if len(parts) > 5 else None

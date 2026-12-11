@@ -90,8 +90,25 @@ _CONFIRM = re.compile(r'Stellantis (confirms) (?:that )?(?:its |the )?'
 
 def wants(doc: Doc) -> bool:
   # 정기보고 6-K(STELLANTIS N.V. <기간> 반기·분기 보고서)는 다른 파서처럼 대상 밖(pending)
+  # IR 은 소급 확장 팩트시트 한 편만 — 2026-12-11 부터 자료실 목록이 분기 팩트시트·발표자료를 싣는데, 그것들의 출하·점유율은
+  # 분해 수집기(breakdown) 몫이고 이 파서의 팩트시트 읽기(parse_factsheet)는 2025 확장판 꼴 전용이다
   return ((doc.source == 'edgar' and doc.form == '6-K' and doc.doc_type != 'periodic')
-          or (doc.source == 'ir' and doc.doc_type == 'fact_sheet'))
+          or (doc.source == 'ir' and doc.doc_type == 'fact_sheet' and doc.url == FACTSHEET_URL))
+
+
+def fetch(session, doc: Doc) -> Content:
+  """🔴 모듈 단위 훅 — 스텔란티스의 «모든» 문서가 여기로 온다(숫자 수집기·요약기 공통 doc_content). EDGAR 는 기본 받기 그대로.
+  IR(stellantis.com)은 Akamai 가 requests 를 403 으로 막아 헤드리스 Playwright 내려받기(ir_lists.playwright_download)로.
+  실패는 lib 의 분류 예외(403 = requests.HTTPError · 상한 초과 = TooLarge)."""
+  if doc.source != 'ir':
+    from collect_customer_numbers import fetch_content   # 늦게 — 그 파일은 __main__ 으로 돈다(gm.fetch 와 같은 꼴)
+    return fetch_content(session, doc)[0]
+  from lib import ir_lists
+  from lib.doc_text import html_to_text, pdf_text
+  b = ir_lists.playwright_download(doc.url)
+  if b[:5] == b'%PDF-':
+    return Content(pdf_text(b), [], b)
+  return Content(html_to_text(b.decode('utf-8', errors='replace')), [], b)
 
 
 def llm_wants(doc: Doc, result: ParseResult) -> bool:

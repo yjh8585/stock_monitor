@@ -328,6 +328,57 @@ class GmUsDeliveriesTests(unittest.TestCase):
     f.assert_called_once()
 
 
+class StellantisIrFetchTests(unittest.TestCase):
+  """2026-12-11 — 스텔란티스 IR 자료실 PDF(Akamai: requests 403 · Playwright 200)는 playwright_download 로 받는다.
+  숫자 수집기는 IR 중 소급 확장 팩트시트(FACTSHEET_URL) 한 편만 읽는다(분기 팩트시트·발표자료는 요약·분해 몫)."""
+
+  @classmethod
+  def setUpClass(cls):
+    from customer_parsers import stellantis
+    cls.S = stellantis
+
+  def _doc(self, url, source='ir', doc_type='fact_sheet', form='fact-sheet'):
+    return base.Doc(0, 'cid', 'STLA', source, doc_type, form, '', 'Q3 2026 Fact Sheet', url, '2026-10-28')
+
+  def test_wants_only_expanded_factsheet(self):
+    q3 = ('https://www.stellantis.com/content/dam/stellantis-corporate/investors/financial-reports/'
+          'Stellantis-Financial-Fact-Sheet-Q3-2026.pdf')
+    self.assertFalse(self.S.wants(self._doc(q3)))
+    self.assertTrue(self.S.wants(self._doc(self.S.FACTSHEET_URL)))
+    self.assertFalse(self.S.wants(self._doc(q3, doc_type='presentation', form='results-presentation')))
+    self.assertTrue(self.S.wants(self._doc('https://www.sec.gov/x.htm', source='edgar', doc_type='earnings_release',
+                                           form='6-K')))
+
+  def test_fetch_edgar_uses_common(self):
+    from unittest import mock
+    import collect_customer_numbers as ccn_mod
+    want = base.Content('본문')
+    with mock.patch.object(ccn_mod, 'fetch_content', return_value=(want, 'sha')) as f:
+      self.assertIs(self.S.fetch(object(), self._doc('https://www.sec.gov/x.htm', source='edgar',
+                                                     doc_type='earnings_release', form='6-K')), want)
+    f.assert_called_once()
+
+  def test_fetch_ir_uses_playwright(self):
+    from unittest import mock
+    from lib import ir_lists
+    with mock.patch.object(ir_lists, 'playwright_download', return_value=b'%PDF-1.7 x') as pd, \
+         mock.patch('lib.doc_text.pdf_text', return_value='본문'):
+      content = self.S.fetch(object(), self._doc(self.S.FACTSHEET_URL))
+    pd.assert_called_once_with(self.S.FACTSHEET_URL)
+    self.assertEqual((content.text, content.raw), ('본문', b'%PDF-1.7 x'))
+
+  def test_fetch_ir_403_is_http_error(self):
+    """playwright_download 의 403 은 requests.HTTPError → 요약기가 경고(exit 0)로 센다(수집기는 blocked)."""
+    from unittest import mock
+    from lib import ir_lists
+    import summarize_customer_docs as scd
+    err = ir_lists._http_error(403, self.S.FACTSHEET_URL)
+    with mock.patch.object(ir_lists, 'playwright_download', side_effect=err):
+      with self.assertRaises(Exception) as cm:
+        self.S.fetch(object(), self._doc(self.S.FACTSHEET_URL))
+    self.assertTrue(scd.fetch_failure_is_warning(cm.exception))
+
+
 class GuidanceExtraTests(unittest.TestCase):
   """Task 9 — 지표 밖 연간 전망 6개(GM 4 · VW 2). 새 키 = eps_diluted · automotive_operating_cash_flow · special_items ·
   operating_margin_adjusted(+ 기존 net_income_parent · capex).
