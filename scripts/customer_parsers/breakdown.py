@@ -161,7 +161,9 @@ def parse_stla_factsheet(pages: list[tuple[int | None, str]]) -> tuple[list[Row]
             m = 0
             while j + 1 + m < len(lines) and m < n and _NUM.fullmatch(lines[j + 1 + m]):
               m += 1
-            if 0 < m < n:   # 빈 칸이 글자층에서 빠진 줄(H1 2026 판 마세라티 17/18) — 어느 칸인지 몰라 행은 안 만들고 표는 계속
+            # 빈 칸이 글자층에서 빠진 «권역» 줄(H1 2026 판 마세라티 17/18) — 어느 칸인지 몰라 행은 안 만들고 표는 계속.
+            # 권역 이름이 아니면 표 끝(재고 표 달 머리 등 — 건너뛰면 다른 표 숫자를 출하로 읽는다 · 검토 Codex)
+            if 0 < m < n and _FS_UNITS.sub('', lines[j]).upper() in STLA_REGIONS:
               unknown.append(f'{_FS_UNITS.sub("", lines[j])} 칸 수 {m}/{n}(빈 칸 — 행 안 만듦)')
               j += 1 + m
               continue
@@ -257,7 +259,8 @@ _OLD_CM_HEAD = re.compile(r'(Q[1-4]|H[12]|FULL YEAR|YTD) KEY COMMERCIAL METRICS'
 STLA_OLD_COLS = {'NORTH': 'North America', 'ENLARGED': 'Enlarged Europe', 'MIDDLE': 'Middle East & Africa',
                  'SOUTH': 'South America', 'INDIA': 'India & Asia Pacific', 'CHINA': 'China'}
 STLA_OLD_SHARE_KO = {**STLA_SHARE_KO, 'India & Asia Pacific': '인도·아시아태평양', 'China': '중국'}
-_OLD_COL_TOL = 30   # 짝 가운데 ↔ 권역 이름 가운데 허용 거리(pt · 실물 최대 10 · 이웃 열 간격 ≈ 70)
+_OLD_COL_TOL = 30   # 칸 가운데 ↔ 권역 이름 가운데 허용 거리(pt · 실물 최대 ≈ 25 · 이웃 열 칸은 ≥ 50)
+_OLD_LEGEND_KIND = re.compile(r'FY|Q[1-4]|H[12]|YTD')
 
 
 def _pdf_words(content) -> list[tuple[int, list[tuple]]]:
@@ -281,38 +284,50 @@ def parse_stla_commercial_old(pages: list[tuple[int, list[tuple]]]) -> tuple[lis
       heads.append((page, ws, hm[1]))
   if not heads:
     return None
-  q = next((int(k[1]) for _, _, k in heads if k[0] == 'Q'), None)
   rows: list[Row] = []
   unknown: list[str] = []
+  tables = []   # (쪽, 낱말, 종류, 범례 [올해, 전년], MARKET 줄 y)
   for page, ws, kind in heads:
     mk = next((w for w in ws if w[4] == 'MARKET' and any(v[4] == 'SHARE' and abs(v[1] - w[1]) < 3 for v in ws)), None)
     if mk is None:
       unknown.append(f'p.{page} MARKET SHARE 줄 없음')
       continue
     y = mk[1]
-    cells = sorted((w for w in ws if abs(w[1] - y) < 4 and _CM_SHARE.fullmatch(w[4])), key=lambda w: w[0])
-    legend = sorted((w for w in ws if re.fullmatch(r'20\d\d', w[4]) and w[0] < 110 and 45 < w[1] < y),
-                    key=lambda w: w[1])
-    if len(legend) != 2 or int(legend[0][4]) != int(legend[1][4]) + 1 or len(cells) % 2:
-      unknown.append(f'p.{page} 범례·짝 꼴 다름')
+    # 범례 = 「FY 2025」·「Q3 2024」·「YTD 2024」 — 연도 바로 왼쪽 같은 줄에 종류 낱말이 있어야 한다(위 = 올해 = 짝의 왼쪽)
+    legend = sorted((w for w in ws if re.fullmatch(r'20\d\d', w[4]) and w[0] < 110 and 45 < w[1] < y
+                     and any(abs(v[1] - w[1]) < 3 and 0 <= w[0] - v[2] < 8 and _OLD_LEGEND_KIND.fullmatch(v[4])
+                             for v in ws)), key=lambda w: w[1])
+    if len(legend) != 2 or int(legend[0][4]) != int(legend[1][4]) + 1:
+      unknown.append(f'p.{page} 범례 꼴 다름')
       continue
-    years = [legend[0][4], legend[1][4]]   # 위 = 올해 = 짝의 왼쪽
-    if kind == 'YTD' and q is None:
-      unknown.append(f'p.{page} 누계 달 모름(분기 쪽 없음)')
-      continue
+    tables.append((page, ws, kind, [legend[0][4], legend[1][4]], y))
+  for page, ws, kind, years, y in tables:
+    if kind == 'YTD':   # 누계 달 = 같은 해 범례를 가진 분기 표 쪽(Q3 → 9월)
+      q = next((int(k[1]) for _, _, k, yrs, _ in tables if k[0] == 'Q' and yrs == years), None)
+      if q is None:
+        unknown.append(f'p.{page} 누계 달 모름(같은 해 분기 표 없음)')
+        continue
     pers = [('year', yr) if kind == 'FULL YEAR' else ('ytd', f'{yr}-{3 * q}M') if kind == 'YTD'
             else ('half' if kind[0] == 'H' else 'quarter', f'{yr}-{kind}') for yr in years]
     anchors = [((w[0] + w[2]) / 2, STLA_OLD_COLS[w[4]]) for w in ws if w[4] in STLA_OLD_COLS and y - 45 < w[1] < y]
-    for k in range(0, len(cells), 2):
-      cx = (cells[k][0] + cells[k + 1][2]) / 2
+    cells = sorted((w for w in ws if abs(w[1] - y) < 4 and _CM_SHARE.fullmatch(w[4])), key=lambda w: w[0])
+    # 칸마다 가장 가까운 권역 이름(허용 거리 안)에 붙인다 — 이름 없는 로고 열 칸은 어디에도 안 붙는다.
+    # 권역마다 정확히 두 칸일 때만 싣는다(칸이 빠졌는데 왼쪽부터 둘씩 묶으면 짝이 밀려 남의 값이 인용 대조까지 통과한다).
+    by_label: dict[str, list] = {label: [] for _, label in anchors}
+    for c in cells:
+      cx = (c[0] + c[2]) / 2
       near = min(anchors, key=lambda a: abs(a[0] - cx), default=None)
-      if near is None or abs(near[0] - cx) > _OLD_COL_TOL:
-        continue   # 이름 없는 열(마세라티 로고)
-      label = near[1]
+      if near is not None and abs(near[0] - cx) <= _OLD_COL_TOL:
+        by_label[near[1]].append(c)
+    for label, cs in by_label.items():
+      if len(cs) != 2:
+        unknown.append(f'p.{page} {label} 점유율 칸 {len(cs)}개(2 아님 — 행 안 만듦)')
+        continue
       for j, per in enumerate(pers):
-        quote = ' '.join(['MARKET SHARE (1)'] + [c[4] for c in cells[:k + j + 1]])   # 글자층 연속 구간(짝 순서 = x 순서)
+        k = cells.index(cs[j])
+        quote = ' '.join(['MARKET SHARE (1)'] + [c[4] for c in cells[:k + 1]])   # 글자층 연속 구간(칸 순서 = x 순서)
         rows.append(Row('share', 'market_share', label, STLA_OLD_SHARE_KO[label], per[0], per[1],
-                        float(_CM_SHARE.fullmatch(cells[k + j][4])[1]), 'share_pct', quote, page, STLA_SHARE_DEF, 'code'))
+                        float(_CM_SHARE.fullmatch(cs[j][4])[1]), 'share_pct', quote, page, STLA_SHARE_DEF, 'code'))
   return rows, unknown
 
 
@@ -335,7 +350,11 @@ def parse_stellantis(doc: dict, content) -> tuple[list[Row], list[str]] | object
   if dt == 'fact_sheet':
     return parse_stla_factsheet(_pdf_pages(content)) or ([], [])
   if dt == 'presentation':
-    return parse_stla_commercial(_pdf_pages(content)) or parse_stla_commercial_old(_pdf_words(content)) or STAMP_ONLY
+    new = parse_stla_commercial(_pdf_pages(content))
+    if new and new[0]:
+      return new
+    old = parse_stla_commercial_old(_pdf_words(content))   # 새 판 머리를 알아봤어도 0행이면 옛 판으로(([], []) 은 참이다)
+    return old if old and old[0] else (new or old or STAMP_ONLY)
   return STAMP_ONLY
 
 

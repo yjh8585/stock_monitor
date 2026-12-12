@@ -345,6 +345,14 @@ class StellantisTest(unittest.TestCase):
     self.assertFalse(_find(rows, metric='combined_shipments', period='2022'))
     self.assertTrue(_find(rows, metric='combined_shipments', period='2026-Q3'))
 
+  def test_factsheet_short_row_only_for_known_region(self):
+    # 검토(Codex) — 칸 모자란 줄 건너뛰기가 권역 이름이 아닌 줄(재고 표 달 머리 등)까지 넘어 다른 표 숫자를 출하로 읽었다
+    text = ("FY '24~FY '25~Combined Shipments - incl. JVs (000 units)(1)~10~20~North America~6~12~"
+            "Enlarged Europe~4~8~March '25~300~South America~4~8").replace('~', '\n')
+    rows, _ = bd.parse_stla_factsheet([(2, text)])
+    self.assertFalse(_find(rows, label_raw='South America'))
+    self.assertEqual(len(rows), 4)
+
   def test_commercial_share(self):
     rows, unknown = bd.parse_stla_commercial([(23, STLA_PRES_Q3_2026_P23)])
     self.assertEqual(unknown, [])
@@ -409,6 +417,50 @@ class StellantisTest(unittest.TestCase):
     rows2, unknown2 = bd.parse_stla_commercial_old([(22, STLA_OLD_Q3_2024_P22)])
     self.assertEqual(rows2, [])
     self.assertTrue(unknown2)
+
+  def test_commercial_old_missing_cells_do_not_shift_pairs(self):
+    # 검토(2026-12-12 오퍼스·Codex) — 북미 전년·확대 유럽 전년 두 칸이 빠지면 칸 수는 짝수인데 왼쪽부터 둘씩 묶으면
+    # 북미 8.4·18.7 로 밀려 「북미 2023 Q1 = 18.7%」가 인용 대조까지 통과했다. 권역마다 정확히 두 칸일 때만 싣는다.
+    words = [w for w in STLA_OLD_Q1_2024_P18 if w[4] not in ('10.0%',) and not (w[4] == '18.7%' and w[0] == 287)]
+    rows, unknown = bd.parse_stla_commercial_old([(18, words)])
+    got = {(r.label_raw, r.period): r.value for r in rows}
+    self.assertNotIn(('North America', '2023-Q1'), got)
+    self.assertNotIn(('Enlarged Europe', '2024-Q1'), got)
+    self.assertEqual(got[('Middle East & Africa', '2024-Q1')], 14.5)   # 다른 권역은 그대로
+    self.assertTrue(any('North America' in u for u in unknown))
+
+  def test_commercial_old_logo_column_never_attributed(self):
+    # 이름 없는 로고 열이 40pt 왼쪽(중국 이름 근처)으로 와도 그 값이 중국으로 실리지 않는다 — 전엔 1.4·1.6 이 중국으로 나갔다.
+    # 중국 칸이 4개가 되니 중국은 알림과 함께 빠진다(틀린 값보다 빈칸)
+    words = [(w[0] - 40, w[1], w[2] - 40, w[3], w[4]) if w[4] in ('1.4%', '1.6%') else w for w in STLA_OLD_FY2025_P39]
+    rows, unknown = bd.parse_stla_commercial_old([(39, words)])
+    self.assertFalse([r for r in rows if r.value in (1.4, 1.6)])
+    self.assertTrue(any('China' in u for u in unknown))
+    self.assertEqual(len(rows), 10)   # 나머지 5권역은 그대로
+
+  def test_commercial_old_legend_needs_kind_word(self):
+    # 범례는 「FY 2025」처럼 종류 낱말 + 연도 — 왼쪽 위에 연도만 있는 낱말은 범례가 아니다
+    words = STLA_OLD_FY2025_P39 + [(61, 150, 78, 160, '2027')]
+    rows, _ = bd.parse_stla_commercial_old([(39, words)])
+    self.assertEqual({r.period for r in rows}, {'2025', '2024'})
+
+  def test_commercial_old_ytd_month_from_same_year_quarter_page(self):
+    # 표 없는 제목만의 Q2 쪽이 앞에 있어도 누계 달은 같은 해 범례를 가진 Q3 쪽에서(→ 9M · 6M 아님)
+    q2 = [(37, 29, 52, 43, 'Q2'), (54, 29, 76, 43, 'KEY'), (79, 29, 154, 43, 'COMMERCIAL'), (156, 29, 205, 43, 'METRICS')]
+    rows, _ = bd.parse_stla_commercial_old([(20, q2), (21, STLA_OLD_Q3_2024_P21), (22, STLA_OLD_Q3_2024_P22)])
+    self.assertEqual({r.period for r in rows if r.period_grain == 'ytd'}, {'2024-9M', '2023-9M'})
+
+  def test_commercial_new_empty_falls_back_to_old(self):
+    # 새 판 머리는 알아봤는데 0행이면 옛 판 좌표 파서로 넘어간다(튜플 ([], []) 이 참이라 막히던 것)
+    from unittest import mock
+    with mock.patch.object(bd, 'parse_stla_commercial', return_value=([], [])), \
+         mock.patch.object(bd, 'parse_stla_commercial_old', return_value=(['옛 판 행'], [])):
+      out = bd.parse_stellantis({'doc_type': 'presentation'}, Content(text='', tables=[], raw=b''))
+    self.assertEqual(out, (['옛 판 행'], []))
+    # 둘 다 0행이면 새 판 결과(0행 — 수집기가 「꼴이 바뀜」 경고)를 그대로
+    with mock.patch.object(bd, 'parse_stla_commercial', return_value=([], ['x'])), \
+         mock.patch.object(bd, 'parse_stla_commercial_old', return_value=None):
+      self.assertEqual(bd.parse_stellantis({'doc_type': 'presentation'}, Content(text='', tables=[], raw=b'')), ([], ['x']))
 
   def test_commercial_old_skips_new_layout(self):
     self.assertIsNone(bd.parse_stla_commercial_old([(5, [(37, 29, 60, 43, 'Outlook')])]))
