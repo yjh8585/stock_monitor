@@ -348,6 +348,31 @@ class CollectorStampOnlyTest(unittest.TestCase):
     self.assertEqual((args[1]['id'], args[5]), (5, []))
     self.assertIn('대상 아님', args[8])
 
+  def test_fetch_skips_content_for_stamp_only_type(self):
+    # 2026-12-12 실물 — Investor Day 유럽 세션 PDF 54.7MB 가 받기 상한(50MB)에 걸려 「받기 실패」 → 표식을 못 찍어 정기 실행마다
+    # 다시 집혀 exit 1. 종류만으로 표식이 정해지는 문서(스텔란티스 Investor Day·EDGAR)는 원문을 받지 않는다.
+    from unittest import mock
+
+    import collect_customer_breakdown as ccb
+    import collect_customer_numbers as ccn
+    from customer_parsers import breakdown
+    row = {'id': 9, 'company_id': 'cid', 'source': 'ir_list', 'source_id': 'x', 'doc_type': 'investor_day', 'form': None,
+           'items': None, 'title': 'Investor Day', 'url': 'https://example.com/x.pdf', 'published_at': '2026-05-21'}
+    data = {'customer_documents': [row],
+            'companies': [{'ticker': 'STLA'}], 'customer_doc_summaries': [{'c_materials': [1], 'breakdown_at': None}]}
+    client = mock.MagicMock()
+    client.table.side_effect = lambda n: mock.MagicMock(**{
+      'select.return_value.eq.return_value.execute.return_value.data': data[n]})
+    with mock.patch.object(ccn, 'doc_content', side_effect=AssertionError('원문을 받으면 안 된다')):
+      doc, ticker, content, summ = ccb._fetch(client, None, 9)
+    self.assertIsNone(content)
+    self.assertIs(breakdown.parse(ticker, doc, content), breakdown.STAMP_ONLY)
+    # 팩트시트·발표자료는 원문이 필요하다
+    data['customer_documents'][0]['doc_type'] = 'presentation'
+    with mock.patch.object(ccn, 'doc_content', return_value=(Content(text='', tables=[], raw=b''), 'sha')) as dc:
+      ccb._fetch(client, None, 9)
+    dc.assert_called_once()
+
 
 if __name__ == '__main__':
   unittest.main()

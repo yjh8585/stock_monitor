@@ -55,15 +55,19 @@ def _args(argv):
 
 
 def _fetch(client, session, doc_id: int):
-  """(문서 행, ticker, Content, 요약 행) — 원문은 collect_customer_numbers.doc_content 그대로(사본 금지)."""
+  """(문서 행, ticker, Content, 요약 행) — 원문은 collect_customer_numbers.doc_content 그대로(사본 금지).
+  종류만으로 표식이 정해지는 문서(breakdown.stamp_only)는 원문을 받지 않는다(Content = None)."""
   import customer_parsers
   from collect_customer_numbers import _to_doc, doc_content
+  from customer_parsers import breakdown
   doc = client.table('customer_documents').select(DOC_COLS).eq('id', doc_id).execute().data
   if not doc:
     raise LookupError(f'문서 {doc_id} 없음')
   doc = doc[0]
   ticker = client.table('companies').select('ticker').eq('id', doc['company_id']).execute().data[0]['ticker']
-  content, _sha = doc_content(customer_parsers.module_for(ticker), session, _to_doc(doc, ticker))
+  content = None
+  if not breakdown.stamp_only(ticker, doc):
+    content, _sha = doc_content(customer_parsers.module_for(ticker), session, _to_doc(doc, ticker))
   summ = client.table('customer_doc_summaries').select('c_materials,breakdown_at').eq('doc_id', doc_id).execute().data
   return doc, ticker, content, (summ[0] if summ else None)
 

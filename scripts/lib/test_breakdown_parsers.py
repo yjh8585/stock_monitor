@@ -332,6 +332,19 @@ class StellantisTest(unittest.TestCase):
     self.assertTrue(_find(rows, metric='shipments', period='2026-Q3'))
     self.assertTrue(any('2026-Q3' in u for u in unknown))
 
+  def test_factsheet_short_row_skipped_not_table_end(self):
+    """H1 2026 판 실물(2026-12-12) — 합산 블록 마세라티 줄에 빈 칸 하나가 글자층에서 빠져(17/18칸) 표 끝으로 읽고 연결 블록을
+    통째로 버렸다. 칸이 모자란 줄은 어느 칸이 비었는지 몰라 행을 안 만들고 알리되, 표는 계속 읽는다."""
+    lines = STLA_FS_Q3_2026.split('\n')
+    i = lines.index('Maserati')        # 첫 블록(Combined)의 마세라티 행
+    del lines[i + 10]                  # 0.0 칸 하나 빠짐
+    rows, unknown = bd.parse_stla_factsheet([(2, '\n'.join(lines))])
+    self.assertTrue(_find(rows, metric='shipments', label_raw='North America', period='2026-Q3'))   # 연결 블록 살아 있음
+    self.assertTrue(any('Maserati' in u for u in unknown))
+    # 마세라티가 합계에 안 들어간 칸(값이 0 이 아닌 2022~2024 H2)은 합산 블록에서 빠진다 · 0 인 칸은 그대로
+    self.assertFalse(_find(rows, metric='combined_shipments', period='2022'))
+    self.assertTrue(_find(rows, metric='combined_shipments', period='2026-Q3'))
+
   def test_commercial_share(self):
     rows, unknown = bd.parse_stla_commercial([(23, STLA_PRES_Q3_2026_P23)])
     self.assertEqual(unknown, [])

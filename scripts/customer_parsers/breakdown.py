@@ -158,6 +158,13 @@ def parse_stla_factsheet(pages: list[tuple[int | None, str]]) -> tuple[list[Row]
         while j < len(lines) and not _FS_BLOCK.match(lines[j]) and not _NUM.fullmatch(lines[j]):
           vals = _fs_values(lines, j + 1, n)
           if vals is None:
+            m = 0
+            while j + 1 + m < len(lines) and m < n and _NUM.fullmatch(lines[j + 1 + m]):
+              m += 1
+            if 0 < m < n:   # 빈 칸이 글자층에서 빠진 줄(H1 2026 판 마세라티 17/18) — 어느 칸인지 몰라 행은 안 만들고 표는 계속
+              unknown.append(f'{_FS_UNITS.sub("", lines[j])} 칸 수 {m}/{n}(빈 칸 — 행 안 만듦)')
+              j += 1 + m
+              continue
             break   # 표 끝(재고 표 머리 「March '25」 등)
           regs.append((j, vals))
           j += 1 + n
@@ -309,9 +316,21 @@ def parse_stla_commercial_old(pages: list[tuple[int, list[tuple]]]) -> tuple[lis
   return rows, unknown
 
 
+# 원문을 읽는 종류 — 회사가 여기 있으면 그 밖의 종류는 원문 없이 표식만(수집기가 받지도 않는다 · 2026-12-12 Investor Day
+# 54.7MB 가 받기 상한에 걸려 표식을 못 찍고 정기 실행마다 다시 집혔다).
+CONTENT_TYPES = {'STLA': ('fact_sheet', 'presentation')}
+
+
+def stamp_only(ticker: str, doc: dict) -> bool:
+  """종류만으로 「표식만」이 정해지는 문서인가(원문 불필요)."""
+  return ticker in CONTENT_TYPES and doc.get('doc_type') not in CONTENT_TYPES[ticker]
+
+
 def parse_stellantis(doc: dict, content) -> tuple[list[Row], list[str]] | object:
   """팩트시트 → 출하 · 실적 발표자료 → 점유율(2026 판 글자층 · 없으면 옛 판 좌표) · 그 밖(EDGAR 6-K 전부 · Investor Day) → STAMP_ONLY.
   팩트시트에 출하 표가 없으면 ([], [])(꼴이 바뀜 — 수집기가 경고하고 표식을 안 찍는다) · 발표자료에 표가 없으면 STAMP_ONLY."""
+  if stamp_only('STLA', doc):
+    return STAMP_ONLY
   dt = doc.get('doc_type')
   if dt == 'fact_sheet':
     return parse_stla_factsheet(_pdf_pages(content)) or ([], [])
