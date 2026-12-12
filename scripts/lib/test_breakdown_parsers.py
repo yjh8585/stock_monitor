@@ -127,7 +127,70 @@ STLA_PRES_Q3_2026_P23 = (
     'presentation'
 ).replace('~', '\n')
 
-PII_Q3 = '\n'.join([
+# 옛 판(2024~2025) 발표자료 「… KEY COMMERCIAL METRICS」 쪽 — 글자층이 열 순서로 뒤섞여 좌표(pymupdf words: x0,y0,x1,y1,낱말)로
+# 읽는다. 실물 2026-12-12 에서 머리·범례·권역 이름·MARKET SHARE 줄 낱말만 추렸다(좌표 반올림). 마지막 짝 = 이름 없는 마세라티 로고 열.
+STLA_OLD_FY2025_P39 = [
+  (37, 30, 65, 44, 'FULL'), (67, 30, 97, 44, 'YEAR'), (100, 30, 121, 44, 'KEY'), (124, 30, 199, 44, 'COMMERCIAL'),
+  (201, 30, 250, 44, 'METRICS'), (270, 239, 308, 248, 'ENLARGED'), (274, 248, 303, 256, 'EUROPE'),
+  (334, 239, 361, 248, 'MIDDLE'), (363, 239, 381, 248, 'EAST'), (348, 248, 374, 256, 'AFRICA'),
+  (202, 239, 227, 248, 'NORTH'), (198, 248, 231, 256, 'AMERICA'), (563, 243, 585, 252, 'CHINA'),
+  (417, 239, 442, 248, 'SOUTH'), (413, 248, 446, 256, 'AMERICA'), (50, 193, 59, 203, 'FY'), (61, 193, 79, 203, '2024'),
+  (50, 172, 59, 182, 'FY'), (61, 172, 78, 182, '2025'), (26, 273, 65, 284, 'MARKET'), (67, 273, 97, 284, 'SHARE'),
+  (100, 273, 106, 280, '(1)'), (187, 273, 206, 283, '7.3%'), (218, 273, 238, 283, '7.8%'), (258, 273, 280, 283, '15.1%'),
+  (288, 273, 312, 283, '16.3%'), (330, 273, 352, 283, '12.2%'), (360, 273, 384, 283, '12.4%'),
+  (401, 273, 425, 283, '22.6%'), (432, 273, 456, 283, '22.9%'), (474, 273, 495, 283, '0.4%'), (506, 273, 526, 283, '0.5%'),
+  (547, 273, 567, 283, '0.2%'), (578, 273, 598, 283, '0.2%'), (619, 273, 638, 283, '1.4%'), (650, 273, 669, 283, '1.6%'),
+  (490, 239, 509, 248, 'INDIA'), (481, 248, 497, 256, 'ASIA'), (499, 248, 526, 256, 'PACIFIC'),
+  (127, 243, 150, 252, 'TOTAL'),
+]
+STLA_OLD_FY2025_P39_TEXT = ('FULL YEAR KEY COMMERCIAL METRICS\nMARKET SHARE (1)\n7.3%\n7.8%\n15.1%\n16.3%\n12.2%\n12.4%\n'
+                            '22.6%\n22.9%\n0.4%\n0.5%\n0.2%\n0.2%\n1.4%\n1.6%\nFY INDUSTRY (1) \n(2025 vs. 2024)')
+_OLD_LABELS_Q3_2024 = [
+  (262, 238, 303, 247, 'ENLARGED'), (267, 247, 298, 256, 'EUROPE'), (330, 238, 360, 247, 'MIDDLE'),
+  (361, 238, 381, 247, 'EAST'), (345, 247, 373, 256, 'AFRICA'), (197, 238, 225, 247, 'NORTH'),
+  (193, 247, 228, 256, 'AMERICA'), (559, 242, 584, 252, 'CHINA'), (414, 238, 440, 247, 'SOUTH'),
+  (410, 247, 445, 256, 'AMERICA'), (485, 238, 507, 247, 'INDIA'), (475, 247, 493, 256, 'ASIA'),
+  (495, 247, 524, 256, 'PACIFIC'), (126, 242, 151, 252, 'TOTAL'),
+]
+STLA_OLD_Q3_2024_P21 = [
+  (37, 29, 52, 43, 'Q3'), (54, 29, 76, 43, 'KEY'), (79, 29, 154, 43, 'COMMERCIAL'), (156, 29, 205, 43, 'METRICS'),
+  *_OLD_LABELS_Q3_2024,
+  (50, 191, 60, 201, 'Q3'), (62, 191, 79, 201, '2023'), (50, 170, 60, 180, 'Q3'), (62, 170, 79, 180, '2024'),
+  (21, 272, 59, 283, 'MARKET'), (62, 272, 92, 283, 'SHARE'), (95, 273, 101, 280, '(1)'), (186, 272, 207, 283, '7.4%'),
+  (217, 272, 237, 283, '9.1%'), (256, 272, 280, 283, '15.2%'), (287, 272, 311, 283, '17.3%'),
+  (328, 272, 353, 283, '10.3%'), (359, 272, 384, 283, '13.9%'), (399, 272, 426, 283, '24.0%'),
+  (430, 272, 456, 283, '23.8%'), (473, 272, 495, 283, '0.4%'), (504, 272, 526, 283, '0.5%'), (545, 272, 567, 283, '0.2%'),
+  (576, 272, 598, 283, '0.2%'), (618, 272, 638, 283, '1.2%'), (649, 272, 669, 283, '2.2%'),
+]
+STLA_OLD_Q3_2024_P22 = [
+  (37, 29, 60, 43, 'YTD'), (62, 29, 84, 43, 'KEY'), (86, 29, 162, 43, 'COMMERCIAL'), (164, 29, 213, 43, 'METRICS'),
+  *_OLD_LABELS_Q3_2024,
+  (50, 191, 65, 201, 'YTD'), (67, 191, 84, 201, '2023'), (50, 170, 65, 180, 'YTD'), (67, 170, 85, 180, '2024'),
+  (24, 269, 63, 280, 'MARKET'), (65, 269, 96, 280, 'SHARE'), (98, 270, 105, 277, '(1)'), (189, 270, 210, 280, '7.9%'),
+  (220, 270, 241, 280, '9.7%'), (259, 270, 284, 280, '16.9%'), (289, 270, 316, 280, '18.0%'),
+  (332, 270, 356, 280, '12.2%'), (362, 270, 387, 280, '14.6%'), (403, 270, 428, 280, '23.2%'),
+  (433, 270, 460, 280, '23.8%'), (477, 270, 498, 280, '0.5%'), (507, 270, 530, 280, '0.6%'), (549, 270, 570, 280, '0.2%'),
+  (580, 270, 601, 280, '0.3%'), (621, 270, 642, 280, '1.6%'), (652, 270, 673, 280, '2.5%'),
+]
+# 가장 옛 판(Q1 2024) — 글자층에서 짝 둘이 한 줄(「8.4% 10.0%」)
+STLA_OLD_Q1_2024_P18_TEXT = ('Q1 KEY COMMERCIAL METRICS\nMARKET SHARE (1)\n8.4% 10.0%\n18.7% 18.7%\n14.5% 13.2%\n'
+                             '23.4% 23.7%\n0.5%\n0.6%\n0.3%\n0.3%\n1.8%\n2.5%\nQ1 INDUSTRY (1) ')
+STLA_OLD_Q1_2024_P18 = [
+  (37, 29, 50, 43, 'Q1'), (53, 29, 74, 43, 'KEY'), (77, 29, 152, 43, 'COMMERCIAL'), (155, 29, 203, 43, 'METRICS'),
+  (262, 230, 303, 239, 'ENLARGED'), (267, 239, 298, 248, 'EUROPE'), (330, 230, 360, 239, 'MIDDLE'),
+  (361, 230, 381, 239, 'EAST'), (345, 239, 373, 248, 'AFRICA'), (197, 230, 225, 239, 'NORTH'),
+  (193, 239, 228, 248, 'AMERICA'), (559, 234, 584, 244, 'CHINA'), (414, 230, 440, 239, 'SOUTH'),
+  (410, 239, 445, 248, 'AMERICA'), (50, 183, 59, 193, 'Q1'), (61, 183, 78, 193, '2023'), (50, 162, 59, 172, 'Q1'),
+  (61, 162, 78, 172, '2024'), (21, 264, 59, 275, 'MARKET'), (62, 264, 92, 275, 'SHARE'), (95, 264, 101, 272, '(1)'),
+  (185, 264, 207, 275, '8.4%'), (214, 264, 240, 275, '10.0%'), (256, 264, 281, 275, '18.7%'),
+  (287, 264, 312, 275, '18.7%'), (328, 264, 353, 275, '14.5%'), (359, 264, 383, 275, '13.2%'),
+  (399, 264, 425, 275, '23.4%'), (431, 264, 456, 275, '23.7%'), (473, 264, 495, 275, '0.5%'), (504, 264, 526, 275, '0.6%'),
+  (545, 264, 567, 275, '0.3%'), (576, 264, 598, 275, '0.3%'), (618, 264, 639, 275, '1.8%'), (649, 264, 669, 275, '2.5%'),
+  (485, 230, 507, 239, 'INDIA'), (475, 239, 493, 248, 'ASIA'), (495, 239, 524, 248, 'PACIFIC'),
+  (126, 234, 151, 244, 'TOTAL'),
+]
+
+PII_Q3 ='\n'.join([
   'Third quarter sales were $2,043 million, up 11 percent. North America sales of $1,815 million represented 89 percent '
   'of total Company sales and increased 14 percent from $1,586 million in the third quarter of 2025. International sales '
   'of $228 million represented 11 percent of total Company sales and decreased 11 percent versus the third quarter of 2025.',
@@ -296,6 +359,46 @@ class StellantisTest(unittest.TestCase):
     rows, unknown = bd.parse_stla_commercial([(23, text)])
     self.assertEqual(unknown, [])
     self.assertEqual(len(rows), 10)
+
+  def test_commercial_old_layout_by_position(self):
+    # 사용자 선택 2026-12-12 「좌표로 옛 판도 읽기」 — 짝의 왼쪽 = 범례 위 해(올해) · 오른쪽 = 전년(Q1 2025 판 왼쪽이 새 판 Q1 '25 와 같다)
+    rows, unknown = bd.parse_stla_commercial_old([(39, STLA_OLD_FY2025_P39)])
+    self.assertEqual(unknown, [])
+    got = {(r.label_raw, r.period): r.value for r in rows}
+    self.assertEqual(got[('North America', '2025')], 7.3)
+    self.assertEqual(got[('North America', '2024')], 7.8)
+    self.assertEqual(got[('Enlarged Europe', '2025')], 15.1)
+    self.assertEqual(got[('Middle East & Africa', '2024')], 12.4)
+    self.assertEqual(got[('South America', '2025')], 22.6)
+    self.assertEqual(got[('India & Asia Pacific', '2025')], 0.4)
+    self.assertEqual(got[('China', '2025')], 0.2)
+    self.assertEqual(len(rows), 12)   # 6 권역 × 2해 — 이름 없는 마세라티 로고 열(1.4%·1.6%)은 버린다
+    self.assertTrue(all(r.kind == 'share' and r.period_grain == 'year' and r.page == 39 for r in rows))
+    self.assertEqual({r.label_ko for r in rows if r.label_raw == 'China'}, {'중국'})
+    _all_verified(self, rows, _txt(STLA_OLD_FY2025_P39_TEXT))
+
+  def test_commercial_old_pair_on_one_line(self):
+    rows, _ = bd.parse_stla_commercial_old([(18, STLA_OLD_Q1_2024_P18)])
+    got = {(r.label_raw, r.period): r.value for r in rows}
+    self.assertEqual(got[('North America', '2024-Q1')], 8.4)
+    self.assertEqual(got[('North America', '2023-Q1')], 10.0)
+    self.assertEqual(got[('South America', '2023-Q1')], 23.7)
+    _all_verified(self, rows, _txt(STLA_OLD_Q1_2024_P18_TEXT))
+
+  def test_commercial_old_ytd_month_from_quarter_page(self):
+    rows, unknown = bd.parse_stla_commercial_old([(21, STLA_OLD_Q3_2024_P21), (22, STLA_OLD_Q3_2024_P22)])
+    self.assertEqual(unknown, [])
+    pers = {(r.period_grain, r.period) for r in rows}
+    self.assertEqual(pers, {('quarter', '2024-Q3'), ('quarter', '2023-Q3'), ('ytd', '2024-9M'), ('ytd', '2023-9M')})
+    got = {(r.label_raw, r.period): r.value for r in rows}
+    self.assertEqual(got[('Enlarged Europe', '2024-9M')], 16.9)
+    # 같은 문서에 분기 쪽이 없으면 누계가 몇 월까지인지 모른다 → 싣지 않고 알린다
+    rows2, unknown2 = bd.parse_stla_commercial_old([(22, STLA_OLD_Q3_2024_P22)])
+    self.assertEqual(rows2, [])
+    self.assertTrue(unknown2)
+
+  def test_commercial_old_skips_new_layout(self):
+    self.assertIsNone(bd.parse_stla_commercial_old([(5, [(37, 29, 60, 43, 'Outlook')])]))
 
   def test_commercial_absent(self):
     self.assertIsNone(bd.parse_stla_commercial([(5, 'Market share gains in North America')]))

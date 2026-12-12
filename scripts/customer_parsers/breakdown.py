@@ -81,7 +81,7 @@ def _lines(text: str) -> list[str]:
 #    묶음 머리 4줄(STLA Combined Sales · STLA Market Share · STLA + LPM Combined Sales* · STLA + LPM Market Share*) → 기간 칸
 #    (Q3 '26 · Q3 '25 · Δ) × 4 → 권역 줄 + 12칸 … → Total. 점유율은 둘째 묶음(리프모터 제외 값)의 이번·전년 칸(결정 C7 — 둘 다).
 #    2024~2025 판(머리에 연도가 없다 — 「Q1 KEY COMMERCIAL METRICS」·「FULL YEAR …」·「H2 …」·「YTD …」)에도 표는 있지만 글자층이
-#    열 순서로 뒤섞여(권역 이름과 점유율 짝이 떨어져 있다 · 2026-12-12 실물 9편) 이 파서는 읽지 않는다 → STAMP_ONLY.
+#    열 순서로 뒤섞여(권역 이름과 점유율 짝이 떨어져 있다 · 2026-12-12 실물 9편) 아래 parse_stla_commercial_old 가 좌표로 읽는다.
 STLA_REGIONS = {
   'NORTH AMERICA': '북미',
   'ENLARGED EUROPE': '확대 유럽',
@@ -241,14 +241,82 @@ def parse_stla_commercial(pages: list[tuple[int | None, str]]) -> tuple[list[Row
   return (rows, unknown) if found else None
 
 
+# 옛 판(2024 Q1 ~ FY 2025 · 사용자 선택 2026-12-12 「좌표로 옛 판도 읽기」) — 머리 「Q1 KEY COMMERCIAL METRICS」(연도 없음 · 「FULL
+# YEAR」·「H2」·「YTD」) · 막대그래프 아래 「MARKET SHARE (1)」 줄에 권역마다 점유율 두 칸(왼쪽 = 범례 위 해 = 올해 · 오른쪽 = 전년 —
+# Q1 2025 판 왼쪽이 새 판 Q1 '25 칸과 같고 오른쪽이 Q1 2024 판 왼쪽과 맞는다) · 권역 이름은 그 위 같은 열(x)에. 글자층 순서는 권역
+# 이름과 짝이 떨어져 있어 낱말 좌표로 짝짓는다. 마지막 짝 열은 이름이 글자가 아니라 마세라티 로고라 버린다(이름 없는 열 = 싣지 않음).
+# 권역 구분은 그때 회사 발표 그대로(중국 · 인도&아태 따로 — 2026 판은 아시아태평양 하나).
+_OLD_CM_HEAD = re.compile(r'(Q[1-4]|H[12]|FULL YEAR|YTD) KEY COMMERCIAL METRICS')
+STLA_OLD_COLS = {'NORTH': 'North America', 'ENLARGED': 'Enlarged Europe', 'MIDDLE': 'Middle East & Africa',
+                 'SOUTH': 'South America', 'INDIA': 'India & Asia Pacific', 'CHINA': 'China'}
+STLA_OLD_SHARE_KO = {**STLA_SHARE_KO, 'India & Asia Pacific': '인도·아시아태평양', 'China': '중국'}
+_OLD_COL_TOL = 30   # 짝 가운데 ↔ 권역 이름 가운데 허용 거리(pt · 실물 최대 10 · 이웃 열 간격 ≈ 70)
+
+
+def _pdf_words(content) -> list[tuple[int, list[tuple]]]:
+  """(쪽 번호, pymupdf 낱말 [(x0, y0, x1, y1, 낱말, …)]) — PDF 가 아니면 []."""
+  raw = getattr(content, 'raw', b'') or b''
+  if raw[:5] != b'%PDF-':
+    return []
+  import fitz  # pymupdf
+
+  with fitz.open(stream=raw, filetype='pdf') as doc:
+    return [(i + 1, p.get_text('words')) for i, p in enumerate(doc)]
+
+
+def parse_stla_commercial_old(pages: list[tuple[int, list[tuple]]]) -> tuple[list[Row], list[str]] | None:
+  """옛 판 발표자료 쪽 낱말들 → (권역 점유율 행, 알림). 옛 꼴 점유율 쪽이 없으면 None.
+  누계(YTD) 쪽은 같은 문서 분기 쪽(Q3 → 9월)에서 달을 정한다 — 분기 쪽이 없으면 싣지 않고 알린다."""
+  heads = []
+  for page, ws in pages:
+    top = ' '.join(w[4] for w in sorted((w for w in ws if w[1] < 45), key=lambda w: w[0]))
+    if hm := _OLD_CM_HEAD.search(top):
+      heads.append((page, ws, hm[1]))
+  if not heads:
+    return None
+  q = next((int(k[1]) for _, _, k in heads if k[0] == 'Q'), None)
+  rows: list[Row] = []
+  unknown: list[str] = []
+  for page, ws, kind in heads:
+    mk = next((w for w in ws if w[4] == 'MARKET' and any(v[4] == 'SHARE' and abs(v[1] - w[1]) < 3 for v in ws)), None)
+    if mk is None:
+      unknown.append(f'p.{page} MARKET SHARE 줄 없음')
+      continue
+    y = mk[1]
+    cells = sorted((w for w in ws if abs(w[1] - y) < 4 and _CM_SHARE.fullmatch(w[4])), key=lambda w: w[0])
+    legend = sorted((w for w in ws if re.fullmatch(r'20\d\d', w[4]) and w[0] < 110 and 45 < w[1] < y),
+                    key=lambda w: w[1])
+    if len(legend) != 2 or int(legend[0][4]) != int(legend[1][4]) + 1 or len(cells) % 2:
+      unknown.append(f'p.{page} 범례·짝 꼴 다름')
+      continue
+    years = [legend[0][4], legend[1][4]]   # 위 = 올해 = 짝의 왼쪽
+    if kind == 'YTD' and q is None:
+      unknown.append(f'p.{page} 누계 달 모름(분기 쪽 없음)')
+      continue
+    pers = [('year', yr) if kind == 'FULL YEAR' else ('ytd', f'{yr}-{3 * q}M') if kind == 'YTD'
+            else ('half' if kind[0] == 'H' else 'quarter', f'{yr}-{kind}') for yr in years]
+    anchors = [((w[0] + w[2]) / 2, STLA_OLD_COLS[w[4]]) for w in ws if w[4] in STLA_OLD_COLS and y - 45 < w[1] < y]
+    for k in range(0, len(cells), 2):
+      cx = (cells[k][0] + cells[k + 1][2]) / 2
+      near = min(anchors, key=lambda a: abs(a[0] - cx), default=None)
+      if near is None or abs(near[0] - cx) > _OLD_COL_TOL:
+        continue   # 이름 없는 열(마세라티 로고)
+      label = near[1]
+      for j, per in enumerate(pers):
+        quote = ' '.join(['MARKET SHARE (1)'] + [c[4] for c in cells[:k + j + 1]])   # 글자층 연속 구간(짝 순서 = x 순서)
+        rows.append(Row('share', 'market_share', label, STLA_OLD_SHARE_KO[label], per[0], per[1],
+                        float(_CM_SHARE.fullmatch(cells[k + j][4])[1]), 'share_pct', quote, page, STLA_SHARE_DEF, 'code'))
+  return rows, unknown
+
+
 def parse_stellantis(doc: dict, content) -> tuple[list[Row], list[str]] | object:
-  """팩트시트 → 출하 · 실적 발표자료 → 점유율 · 그 밖(EDGAR 6-K 전부 · Investor Day) → STAMP_ONLY.
+  """팩트시트 → 출하 · 실적 발표자료 → 점유율(2026 판 글자층 · 없으면 옛 판 좌표) · 그 밖(EDGAR 6-K 전부 · Investor Day) → STAMP_ONLY.
   팩트시트에 출하 표가 없으면 ([], [])(꼴이 바뀜 — 수집기가 경고하고 표식을 안 찍는다) · 발표자료에 표가 없으면 STAMP_ONLY."""
   dt = doc.get('doc_type')
   if dt == 'fact_sheet':
     return parse_stla_factsheet(_pdf_pages(content)) or ([], [])
   if dt == 'presentation':
-    return parse_stla_commercial(_pdf_pages(content)) or STAMP_ONLY
+    return parse_stla_commercial(_pdf_pages(content)) or parse_stla_commercial_old(_pdf_words(content)) or STAMP_ONLY
   return STAMP_ONLY
 
 
